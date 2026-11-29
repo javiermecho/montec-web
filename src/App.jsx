@@ -10,6 +10,7 @@ import Footer from './components/Footer';
 import HistoryPage from './pages/HistoryPage';
 import StorePage from './pages/StorePage';
 import OrderStatusPage from './pages/OrderStatusPage';
+import AdsHardwareLandingPage from './pages/AdsHardwareLandingPage';
 import OrderTrackerModal from './components/common/OrderTrackerModal';
 import AdminPanel from './components/AdminPanel';
 import DiagnosticChatbot from './components/DiagnosticChatbot';
@@ -59,12 +60,26 @@ function checkIsOrderStatusPage() {
   );
 }
 
+function checkIsAdsLandingPage() {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  return (
+    path === '/presupuesto' ||
+    path.startsWith('/presupuesto/') ||
+    path === '/laboratorio' ||
+    path.startsWith('/laboratorio/') ||
+    hash === '#presupuesto'
+  );
+}
+
 function AppContent() {
   const { isStore, navigateToStore, navigateToMain } = useSubdomain();
   const { isTallerSubdomain, isAuthenticated, isOperator, isAdmin } = useAuth();
   const { isAdminOpen, setIsAdminOpen, isTallerOpen, setIsTallerOpen, setIsAdminAuthenticated } = useData();
   const [isHistoryPage, setIsHistoryPage] = useState(checkIsHistoryPage);
   const [isOrderStatusPage, setIsOrderStatusPage] = useState(checkIsOrderStatusPage);
+  const [isAdsLandingPage, setIsAdsLandingPage] = useState(checkIsAdsLandingPage);
   const [isTrackerModalOpen, setIsTrackerModalOpen] = useState(false);
 
   // Control estricto de SEO Canónico para la vista principal y panel de taller
@@ -85,6 +100,7 @@ function AppContent() {
     const handleUrlChange = () => {
       setIsHistoryPage(checkIsHistoryPage());
       setIsOrderStatusPage(checkIsOrderStatusPage());
+      setIsAdsLandingPage(checkIsAdsLandingPage());
     };
     window.addEventListener('popstate', handleUrlChange);
     window.addEventListener('hashchange', handleUrlChange);
@@ -168,6 +184,11 @@ function AppContent() {
   // MODO 2.5: PÁGINA PÚBLICA DE SEGUIMIENTO EN VIVO (/estado, /seguimiento, ?orden=...)
   if (isOrderStatusPage) {
     return <OrderStatusPage onNavigateHome={navigateToHome} />;
+  }
+
+  // MODO 2.6: LANDING OCULTA PARA GOOGLE ADS (/presupuesto)
+  if (isAdsLandingPage) {
+    return <AdsHardwareLandingPage onNavigateHome={navigateToHome} />;
   }
 
   // MODO 3: SITIO WEB PÚBLICO COMERCIAL (montec.ar)

@@ -42,7 +42,7 @@
     <meta name="author" content="montec" />
     <meta name="robots" content="index, follow" />
     <script>
-      if (window.location.hostname.toLowerCase().startsWith('taller.') || /^\/(taller|estado|seguimiento|reparacion)(\/|$)/i.test(window.location.pathname)) {
+      if (window.location.hostname.toLowerCase().startsWith('taller.') || /^\/(taller|estado|seguimiento|reparacion|presupuesto|laboratorio)(\/|$)/i.test(window.location.pathname)) {
         var r = document.querySelector('meta[name="robots"]');
         if (r) r.setAttribute('content', 'noindex, nofollow, noarchive, nosnippet');
       }

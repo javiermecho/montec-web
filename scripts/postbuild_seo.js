@@ -43,6 +43,14 @@ function createPrerenderedPage({ subDir, title, description, canonical, robots =
     html = html.replace(/<meta name=["']robots["'] content=["'].*?["'] \/>/s, `<meta name="robots" content="${robots}" />`);
   }
 
+  // Para la landing /presupuesto, limpiar keywords heredadas que mencionan marcas o "servicio tecnico"
+  if (subDir === 'presupuesto') {
+    html = html.replace(
+      /<meta name=["']keywords["'] content=["'].*?["'] \/>/s,
+      `<meta name="keywords" content="venta de repuestos celulares mar del plata, cambio de modulo mar del plata, baterias celulares mar del plata, accesorios celulares constitucion, montec" />`
+    );
+  }
+
   const targetFile = path.join(targetDir, 'index.html');
   fs.writeFileSync(targetFile, html, 'utf8');
   console.log(`✓ Generado prerendering SEO estático: ${subDir}/index.html (${canonical}) [${robots}]`);
@@ -83,6 +91,15 @@ createPrerenderedPage({
   title: 'Panel de Taller & Gestión de Mostrador | montec',
   description: 'Acceso privado para operadores y técnicos de montec.',
   canonical: 'https://montec.ar/taller',
+  robots: 'noindex, nofollow'
+});
+
+// 5. Landing Oculta de Presupuestos para Google Ads (/presupuesto - NoIndex orgánico, copy limpio de hardware)
+createPrerenderedPage({
+  subDir: 'presupuesto',
+  title: 'Presupuesto de Repuestos e Instalación de Pantallas | montec Mar del Plata',
+  description: 'Comercio físico en Mar del Plata especializado en venta e instalación presencial de módulos de pantalla, baterías y conectores de carga. Montes Carballo 943.',
+  canonical: 'https://montec.ar/presupuesto',
   robots: 'noindex, nofollow'
 });
 

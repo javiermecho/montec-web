@@ -1,6 +1,6 @@
 # Bloquear indexación en buscadores para el subdominio interno taller.montec.ar y rutas privadas
 SetEnvIfNoCase Host ^taller\. IS_TALLER_HOST
-SetEnvIfNoCase Request_URI "^/(taller|estado|seguimiento|reparacion)(/|$)" IS_PRIVATE_ROUTE
+SetEnvIfNoCase Request_URI "^/(taller|estado|seguimiento|reparacion|presupuesto|laboratorio)(/|$)" IS_PRIVATE_ROUTE
 
 <IfModule mod_headers.c>
   Header always set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet" env=IS_TALLER_HOST
