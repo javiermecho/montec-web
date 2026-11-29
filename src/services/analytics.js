@@ -334,6 +334,18 @@ export function trackClickLlamadaOMapa({ type, label, url }) {
     contact_label: label,
     target_url: url
   });
+
+  // Si es un clic hacia Google Maps / Cómo llegar, disparar conversión específica en Google Ads
+  const isMapClick = (type && (type.includes('mapa') || type.includes('maps') || type.includes('como_llegar'))) ||
+                     (url && (url.includes('maps.app.goo.gl') || url.includes('google.com/maps')));
+
+  if (isMapClick && typeof window !== 'undefined' && typeof window.gtag === 'function') {
+    window.gtag('event', 'conversion', {
+      'send_to': 'AW-18464752657/EEc7CLrStP8cEJGI1-RE',
+      'value': 1.0,
+      'currency': 'USD'
+    });
+  }
 }
 
 /**

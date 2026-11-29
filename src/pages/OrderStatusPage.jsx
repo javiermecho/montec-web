@@ -25,6 +25,7 @@ import MontecLogo from '../components/MontecLogo';
 import { useData } from '../context/DataContext';
 import { queryOrderTracking, getOrderTrackingUrl } from '../services/orderTrackingService';
 import { useSEO } from '../hooks/useSEO';
+import { trackClickLlamadaOMapa } from '../services/analytics';
 
 /**
  * 5 Etapas Oficiales del Stepper Visual para Clientes
@@ -699,6 +700,7 @@ export default function OrderStatusPage({ onNavigateHome }) {
                   href={mapsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => trackClickLlamadaOMapa({ type: 'mapa_como_llegar', label: 'Google Maps Estado Orden', url: mapsUrl })}
                   className="w-full py-2.5 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-zinc-500 text-white font-semibold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm"
                 >
                   <MapPin className="w-4 h-4 text-[#FF5500]" />

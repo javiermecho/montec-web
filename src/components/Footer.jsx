@@ -160,6 +160,7 @@ export default function Footer({ onNavigateStore }) {
                 href={mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => trackClickLlamadaOMapa({ type: 'mapa_como_llegar', label: 'Google Maps Footer', url: mapsUrl })}
                 className="flex items-start gap-2 hover:text-[#FF5500] transition-colors group"
                 title="Ver ubicación en Google Maps"
               >
