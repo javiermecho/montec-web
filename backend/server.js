@@ -52,6 +52,8 @@ const DEFAULT_ALLOWED_ORIGINS = [
   'https://montec.ar',
   'https://www.montec.ar',
   'https://taller.montec.ar',
+  'https://tienda.montec.ar',
+  'https://blue-mule-738753.hostingersite.com',
   'http://localhost:3000',
   'http://localhost:5173',
   'http://127.0.0.1:3000',
@@ -62,14 +64,15 @@ const envOrigins = (process.env.CORS_ORIGINS || '')
   .map(o => o.trim())
   .filter(Boolean);
 const ALLOWED_ORIGINS = new Set([...DEFAULT_ALLOWED_ORIGINS, ...envOrigins]);
+const MONTEC_SUBDOMAIN_REGEX = /^https:\/\/([a-z0-9-]+\.)?montec\.ar$/i;
 
 app.use(cors({
   origin: (origin, callback) => {
-    // Permitir requests sin origin (ej. apps móviles, curl, mismo servidor) o de orígenes autorizados
-    if (!origin || ALLOWED_ORIGINS.has(origin)) {
+    // Permitir requests sin origin (ej. apps móviles, curl, mismo servidor) o de orígenes/subdominios montec.ar autorizados
+    if (!origin || ALLOWED_ORIGINS.has(origin) || MONTEC_SUBDOMAIN_REGEX.test(origin)) {
       return callback(null, true);
     }
-    return callback(new Error(`Origen CORS no autorizado: ${origin}`));
+    return callback(null, false);
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-scraper-key']
@@ -291,7 +294,29 @@ async function ensureInitialUsers() {
     if (!dbConnected) return;
 
     const existing = await query('SELECT COUNT(*)::int AS total FROM users');
-    if ((existing.rows[0]?.total || 0) > 0) return;
+    const hasUsers = (existing.rows[0]?.total || 0) > 0;
+
+    // Permitir reset/sincronización explícita desde variables de entorno en Railway
+    const resetAdmin = (process.env.ADMIN_RESET_PASSWORD || (process.env.SYNC_ENV_CREDENTIALS === 'true' ? process.env.ADMIN_INITIAL_PASSWORD : '') || '').trim();
+    const resetOp = (process.env.OPERATOR_RESET_PIN || (process.env.SYNC_ENV_CREDENTIALS === 'true' ? process.env.OPERATOR_INITIAL_PIN : '') || '').trim();
+
+    if (hasUsers) {
+      if (resetAdmin && resetAdmin.length >= 6) {
+        await query(
+          "UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE username = 'admin'",
+          [hashPassword(resetAdmin)]
+        );
+        console.log('✅ [Seguridad] Contraseña de Administrador sincronizada desde variable de entorno.');
+      }
+      if (resetOp && resetOp.length >= 4) {
+        await query(
+          "UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE username = 'operador'",
+          [hashPassword(resetOp)]
+        );
+        console.log('✅ [Seguridad] PIN de Operador sincronizado desde variable de entorno.');
+      }
+      return;
+    }
 
     const adminPass = (process.env.ADMIN_INITIAL_PASSWORD || '').trim() || crypto.randomBytes(9).toString('base64url');
     const operatorPin = (process.env.OPERATOR_INITIAL_PIN || '').trim() || String(crypto.randomInt(100000, 999999));
