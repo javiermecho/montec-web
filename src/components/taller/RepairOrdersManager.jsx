@@ -300,6 +300,7 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
 
   // Modal para Asignar / Modificar Presupuesto
   const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
+  const [waConfirmModal, setWaConfirmModal] = useState(null);
   const [budgetModalValue, setBudgetModalValue] = useState('');
   const [budgetModalNote, setBudgetModalNote] = useState('');
   const [budgetModalSendWhatsApp, setBudgetModalSendWhatsApp] = useState(true);
@@ -764,8 +765,12 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
       const waUrl = generateStatusWhatsAppUrl(orderForWa, targetStatus, techReport);
       const waMsg = (() => { try { return new URL(waUrl).searchParams.get('text') || ''; } catch { return ''; } })();
       if (waMsg && orderForWa?.customer?.phone) {
-        api.sendWhatsAppDirect(orderForWa.customer.phone, waMsg).catch(() => {
-          window.open(waUrl, '_blank', 'noopener,noreferrer');
+        setWaConfirmModal({
+          phone: orderForWa.customer.phone,
+          customerName: orderForWa.customer?.name || 'Cliente',
+          message: waMsg,
+          fallbackUrl: waUrl,
+          sending: false
         });
       } else {
         window.open(waUrl, '_blank', 'noopener,noreferrer');
@@ -811,8 +816,12 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
       const waUrl = generateStatusWhatsAppUrl(updatedOrderForWa, 'waiting_auth', budgetModalNote || 'Presupuesto elaborado en taller');
       const waMsg = (() => { try { return new URL(waUrl).searchParams.get('text') || ''; } catch { return ''; } })();
       if (waMsg && updatedOrderForWa?.customer?.phone) {
-        api.sendWhatsAppDirect(updatedOrderForWa.customer.phone, waMsg).catch(() => {
-          window.open(waUrl, '_blank', 'noopener,noreferrer');
+        setWaConfirmModal({
+          phone: updatedOrderForWa.customer.phone,
+          customerName: updatedOrderForWa.customer?.name || 'Cliente',
+          message: waMsg,
+          fallbackUrl: waUrl,
+          sending: false
         });
       } else {
         window.open(waUrl, '_blank', 'noopener,noreferrer');
@@ -3364,6 +3373,67 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
             setCostModalOrder(null);
           }}
         />
+      )}
+
+      {waConfirmModal && (
+        <div className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-zinc-700 bg-zinc-900 text-white shadow-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <div>
+                <h3 className="text-base font-black text-white">Confirmar envío de WhatsApp</h3>
+                <p className="text-xs text-zinc-400">
+                  Para: <strong className="text-emerald-400">{waConfirmModal.customerName}</strong> ({waConfirmModal.phone})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWaConfirmModal(null)}
+                className="text-zinc-400 hover:text-white text-sm font-bold px-2 py-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-zinc-300">Mensaje a enviar (podés editarlo):</label>
+              <textarea
+                rows={7}
+                value={waConfirmModal.message}
+                onChange={(e) => setWaConfirmModal((prev) => ({ ...prev, message: e.target.value }))}
+                className="w-full rounded-xl bg-zinc-950 border border-zinc-700 focus:border-[#FF5500] px-3.5 py-2.5 text-sm text-white outline-none leading-relaxed"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={waConfirmModal.sending}
+                onClick={() => setWaConfirmModal(null)}
+                className="px-4 py-2 rounded-xl border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 cursor-pointer transition-colors"
+              >
+                Omitir envío
+              </button>
+              <button
+                type="button"
+                disabled={waConfirmModal.sending || !waConfirmModal.message.trim()}
+                onClick={async () => {
+                  const modal = waConfirmModal;
+                  setWaConfirmModal((prev) => prev ? { ...prev, sending: true } : null);
+                  try {
+                    await api.sendWhatsAppDirect(modal.phone, modal.message);
+                    setWaConfirmModal(null);
+                  } catch {
+                    setWaConfirmModal(null);
+                    window.open(modal.fallbackUrl, '_blank', 'noopener,noreferrer');
+                  }
+                }}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-black cursor-pointer transition-colors"
+              >
+                {waConfirmModal.sending ? 'Enviando...' : 'Confirmar y enviar'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
     </div>
