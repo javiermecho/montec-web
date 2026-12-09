@@ -158,6 +158,21 @@ export const initDatabaseSchema = async () => {
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
     );
 
+    -- Historial de mensajes de WhatsApp enviados por Baileys y estado de entrega
+    CREATE TABLE IF NOT EXISTS whatsapp_logs (
+        id SERIAL PRIMARY KEY,
+        message_id VARCHAR(120),
+        phone VARCHAR(60) NOT NULL,
+        customer_name VARCHAR(150) DEFAULT '',
+        message TEXT NOT NULL,
+        status VARCHAR(30) NOT NULL DEFAULT 'sent',
+        error_message TEXT DEFAULT '',
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_logs_msg_id ON whatsapp_logs(message_id);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_logs_created ON whatsapp_logs(created_at DESC);
+
     -- Tabla de Gestión de Gastos y Egresos Operativos
     CREATE TABLE IF NOT EXISTS gastos (
         id SERIAL PRIMARY KEY,

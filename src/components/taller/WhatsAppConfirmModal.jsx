@@ -77,7 +77,7 @@ export default function WhatsAppConfirmModal({ isOpen, onClose, phone = '', cust
               setSending(true);
               setErrorMsg(null);
               try {
-                await api.sendWhatsAppDirect(phone, message);
+                await api.sendWhatsAppDirect(phone, message, customerName);
                 onClose();
               } catch (err) {
                 setSending(false);

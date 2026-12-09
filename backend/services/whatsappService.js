@@ -127,6 +127,27 @@ export async function connectWhatsApp(force = false) {
     scheduleSaveAuthToDb();
   });
 
+  // Actualizar estado de entrega/lectura en tiempo real desde WhatsApp
+  sock.ev.on('messages.update', async (updates) => {
+    if (!poolRef || !Array.isArray(updates)) return;
+    for (const u of updates) {
+      const msgId = u?.key?.id;
+      const st = u?.update?.status;
+      if (!msgId || st == null) continue;
+      let nextStatus = null;
+      if (st === 3 || st === 'DELIVERY_ACK') nextStatus = 'delivered';
+      else if (st === 4 || st === 'READ' || st === 5 || st === 'PLAYED') nextStatus = 'read';
+      if (nextStatus) {
+        try {
+          await poolRef.query(
+            `UPDATE whatsapp_logs SET status = $1, updated_at = NOW() WHERE message_id = $2`,
+            [nextStatus, msgId]
+          );
+        } catch {}
+      }
+    }
+  });
+
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update;
 
@@ -215,19 +236,65 @@ export function getWhatsAppStatus() {
   };
 }
 
-export async function sendWhatsAppMessage(rawPhone, text) {
-  if (connectionStatus !== 'connected' || !sock) {
-    throw new Error('WhatsApp no está vinculado. Escaneá el QR en Configuración primero.');
-  }
+export async function sendWhatsAppMessage(rawPhone, text, customerName = '') {
   const clean = formatArPhone(rawPhone);
+  const safeText = String(text || '');
+
+  if (connectionStatus !== 'connected' || !sock) {
+    const errMsg = 'WhatsApp no está vinculado. Escaneá el QR en Configuración primero.';
+    if (poolRef) {
+      poolRef.query(
+        `INSERT INTO whatsapp_logs (message_id, phone, customer_name, message, status, error_message)
+         VALUES ($1, $2, $3, $4, 'failed', $5)`,
+        [null, clean || String(rawPhone || ''), String(customerName || ''), safeText, errMsg]
+      ).catch(() => {});
+    }
+    throw new Error(errMsg);
+  }
   if (!clean || clean.length < 10) {
     throw new Error('Número de teléfono inválido.');
   }
   const jid = `${clean}@s.whatsapp.net`;
-  const result = await sock.sendMessage(jid, { text: String(text || '') });
-  return {
-    ok: true,
-    to: clean,
-    messageId: result?.key?.id || null
-  };
+  try {
+    const result = await sock.sendMessage(jid, { text: safeText });
+    const messageId = result?.key?.id || null;
+    if (poolRef) {
+      poolRef.query(
+        `INSERT INTO whatsapp_logs (message_id, phone, customer_name, message, status, error_message)
+         VALUES ($1, $2, $3, $4, 'sent', '')`,
+        [messageId, clean, String(customerName || ''), safeText]
+      ).catch(() => {});
+    }
+    return {
+      ok: true,
+      to: clean,
+      messageId
+    };
+  } catch (err) {
+    if (poolRef) {
+      poolRef.query(
+        `INSERT INTO whatsapp_logs (message_id, phone, customer_name, message, status, error_message)
+         VALUES ($1, $2, $3, $4, 'failed', $5)`,
+        [null, clean, String(customerName || ''), safeText, err.message || 'Error al enviar']
+      ).catch(() => {});
+    }
+    throw err;
+  }
+}
+
+export async function getWhatsAppHistory(limit = 100) {
+  if (!poolRef) return [];
+  try {
+    const res = await poolRef.query(
+      `SELECT id, message_id, phone, customer_name, message, status, error_message, created_at, updated_at
+       FROM whatsapp_logs
+       ORDER BY created_at DESC
+       LIMIT $1`,
+      [Math.min(Math.max(1, Number(limit) || 100), 300)]
+    );
+    return res.rows || [];
+  } catch (err) {
+    console.warn('⚠️ [WhatsApp] Error leyendo historial:', err.message);
+    return [];
+  }
 }

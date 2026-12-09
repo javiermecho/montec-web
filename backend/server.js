@@ -11,7 +11,8 @@ import {
   connectWhatsApp,
   disconnectWhatsApp,
   getWhatsAppStatus,
-  sendWhatsAppMessage
+  sendWhatsAppMessage,
+  getWhatsAppHistory
 } from './services/whatsappService.js';
 import {
   hashPassword,
@@ -2938,14 +2939,23 @@ app.post('/api/whatsapp/disconnect', requireAuth, async (req, res) => {
 
 app.post('/api/whatsapp/send', requireAuth, async (req, res) => {
   try {
-    const { phone, message } = req.body || {};
+    const { phone, message, customerName } = req.body || {};
     if (!phone || !message) {
       return res.status(400).json({ success: false, error: 'Falta teléfono o mensaje.' });
     }
-    const result = await sendWhatsAppMessage(phone, message);
+    const result = await sendWhatsAppMessage(phone, message, customerName || '');
     res.json({ success: true, ...result });
   } catch (error) {
     res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+app.get('/api/whatsapp/history', requireAuth, async (req, res) => {
+  try {
+    const logs = await getWhatsAppHistory(req.query.limit || 100);
+    res.json({ success: true, logs });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 

@@ -40,6 +40,7 @@ import PartsSearchTab from '../admin/PartsSearchTab';
 import RepairOrderReceiver from './RepairOrderReceiver';
 import UnifiedDeliveryModal from './UnifiedDeliveryModal';
 import LocalSettingsTab from './LocalSettingsTab';
+import WhatsAppHistoryTab from './WhatsAppHistoryTab';
 import SalesCloserAssistantTab from './SalesCloserAssistantTab';
 
 export default function OperatorCockpit({ onClose }) {
@@ -400,6 +401,19 @@ export default function OperatorCockpit({ onClose }) {
             <Store className="w-4 h-4 text-orange-400" />
             <span>Mi Local & AFIP</span>
           </button>
+
+          {/* HISTORIAL WHATSAPP ENVIADOS */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('wa_history')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer shrink-0 ${activeTab === 'wa_history'
+                ? 'bg-zinc-800 text-white border border-emerald-500/50 shadow-sm'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-900 border border-transparent'
+              }`}
+          >
+            <MessageSquare className="w-4 h-4 text-emerald-400" />
+            <span>Historial WhatsApp</span>
+          </button>
         </div>
 
         {/* Acceso Rápido: Entrega de Orden con Saldo */}
@@ -470,6 +484,11 @@ export default function OperatorCockpit({ onClose }) {
         {/* PESTAÑA: CONFIGURACIÓN DEL LOCAL & ARCA (AFIP) */}
         {activeTab === 'local_settings' && (
           <LocalSettingsTab />
+        )}
+
+        {/* PESTAÑA: HISTORIAL DE WHATSAPP ENVIADOS */}
+        {activeTab === 'wa_history' && (
+          <WhatsAppHistoryTab />
         )}
 
         {/* PESTAÑA F7: ASISTENTE DE CIERRE WHATSAPP (CONVERSIÓN Y MANUAL IPHONE) */}

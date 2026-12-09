@@ -686,20 +686,30 @@ export const api = {
     });
     return res.json();
   },
-  sendWhatsAppDirect: async (phone, message) => {
+  sendWhatsAppDirect: async (phone, message, customerName = '') => {
     const res = await fetch(`${getApiBaseUrl()}/whatsapp/send`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${getAuthToken()}`
       },
-      body: JSON.stringify({ phone, message })
+      body: JSON.stringify({ phone, message, customerName })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
       throw new Error(data.error || 'No se pudo enviar por WhatsApp directo');
     }
     return data;
+  },
+  getWhatsAppHistory: async (limit = 100) => {
+    const res = await fetch(`${getApiBaseUrl()}/whatsapp/history?limit=${limit}`, {
+      headers: { Authorization: `Bearer ${getAuthToken()}` }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'No se pudo cargar el historial de WhatsApp');
+    }
+    return data.logs || [];
   }
 };
 
