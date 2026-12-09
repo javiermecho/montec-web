@@ -58,14 +58,6 @@ function Toast({ message, type = 'info', onClose }) {
           <X className="w-3.5 h-3.5" />
         </button>
       )}
-      <WhatsAppConfirmModal
-        isOpen={Boolean(waModal)}
-        onClose={() => setWaModal(null)}
-        phone={waModal?.phone || ''}
-        customerName={waModal?.customerName || 'Cliente'}
-        initialMessage={waModal?.message || ''}
-        fallbackUrl={waModal?.fallbackUrl || ''}
-      />
     </div>
   );
 }
