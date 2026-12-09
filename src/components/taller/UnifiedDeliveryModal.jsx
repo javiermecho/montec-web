@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import WhatsAppConfirmModal from './WhatsAppConfirmModal';
 import { 
   X, 
   Check, 
@@ -57,6 +58,14 @@ function Toast({ message, type = 'info', onClose }) {
           <X className="w-3.5 h-3.5" />
         </button>
       )}
+      <WhatsAppConfirmModal
+        isOpen={Boolean(waModal)}
+        onClose={() => setWaModal(null)}
+        phone={waModal?.phone || ''}
+        customerName={waModal?.customerName || 'Cliente'}
+        initialMessage={waModal?.message || ''}
+        fallbackUrl={waModal?.fallbackUrl || ''}
+      />
     </div>
   );
 }
@@ -100,6 +109,7 @@ export default function UnifiedDeliveryModal({ order, isOpen, onClose, onDeliver
   const [discountType, setDiscountType] = useState('fixed'); // 'fixed' | 'percent'
   const [discountValue, setDiscountValue] = useState(0);
   const [deliveryNotes, setDeliveryNotes] = useState('');
+  const [waModal, setWaModal] = useState(null);
   const [isCopiedAlias, setIsCopiedAlias] = useState(false);
 
   // ─── ESTADOS DE FLUJO BLINDADO & FACTURACIÓN ──────────────────
@@ -429,7 +439,12 @@ export default function UnifiedDeliveryModal({ order, isOpen, onClose, onDeliver
     msg += `🌐 https://montec.ar`;
 
     const url = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank');
+    setWaModal({
+      phone: formattedPhone,
+      customerName: customerName || 'Cliente',
+      message: msg,
+      fallbackUrl: url
+    });
   };
 
   // Copiar alias
@@ -1533,6 +1548,14 @@ export default function UnifiedDeliveryModal({ order, isOpen, onClose, onDeliver
         )}
 
       </div>
+      <WhatsAppConfirmModal
+        isOpen={Boolean(waModal)}
+        onClose={() => setWaModal(null)}
+        phone={waModal?.phone || ''}
+        customerName={waModal?.customerName || 'Cliente'}
+        initialMessage={waModal?.message || ''}
+        fallbackUrl={waModal?.fallbackUrl || ''}
+      />
     </div>
   );
 }

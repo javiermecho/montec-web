@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import WhatsAppConfirmModal from './WhatsAppConfirmModal';
 import { X, Printer, MessageSquare, CheckCircle2, ShieldCheck, Smartphone, Clock, Calendar, AlertCircle, QrCode } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { PatternThumbnail, getDeviceSecurity } from './PatternLockInput';
@@ -7,6 +8,7 @@ import { getOrderTrackingUrl } from '../../services/orderTrackingService';
 
 export default function OrderTicketModal({ order, onClose }) {
   const { businessConfig, formatWhatsAppTemplate } = useData();
+  const [showWaModal, setShowWaModal] = useState(false);
   if (!order) return null;
 
   const { customer, device, service } = order;
@@ -110,15 +112,14 @@ export default function OrderTicketModal({ order, onClose }) {
               <span>Imprimir Ticket (80mm / A4)</span>
             </button>
 
-            <a
-              href={generateWhatsAppMessage()}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() => setShowWaModal(true)}
               className="px-3 py-1.5 bg-[#FF5500] hover:bg-[#FF6600] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <MessageSquare className="w-3.5 h-3.5 fill-white" />
               <span>Enviar WhatsApp</span>
-            </a>
+            </button>
 
             <button
               onClick={onClose}
@@ -429,6 +430,20 @@ export default function OrderTicketModal({ order, onClose }) {
         </div>
 
       </div>
+      <WhatsAppConfirmModal
+        isOpen={showWaModal}
+        onClose={() => setShowWaModal(false)}
+        phone={order?.customer?.phone || ''}
+        customerName={order?.customer?.name || 'Cliente'}
+        initialMessage={(() => {
+          try {
+            return new URL(generateWhatsAppMessage()).searchParams.get('text') || '';
+          } catch {
+            return '';
+          }
+        })()}
+        fallbackUrl={generateWhatsAppMessage()}
+      />
     </div>
   );
 }
