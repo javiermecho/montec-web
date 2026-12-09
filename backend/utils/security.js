@@ -63,7 +63,7 @@ function base64UrlDecode(str) {
   return Buffer.from(b64, 'base64').toString('utf8');
 }
 
-export function signToken(payload, expiresInSeconds = 60 * 60 * 12) {
+export function signToken(payload, expiresInSeconds = 60 * 60 * 24 * 365) {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: 'HS256', typ: 'JWT' };
   const body = {
