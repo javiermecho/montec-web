@@ -762,7 +762,14 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
       } : selectedOrder;
 
       const waUrl = generateStatusWhatsAppUrl(orderForWa, targetStatus, techReport);
-      window.open(waUrl, '_blank', 'noopener,noreferrer');
+      const waMsg = (() => { try { return new URL(waUrl).searchParams.get('text') || ''; } catch { return ''; } })();
+      if (waMsg && orderForWa?.customer?.phone) {
+        api.sendWhatsAppDirect(orderForWa.customer.phone, waMsg).catch(() => {
+          window.open(waUrl, '_blank', 'noopener,noreferrer');
+        });
+      } else {
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
+      }
     }
 
     // Resetear formulario técnico
@@ -802,7 +809,14 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
         }
       };
       const waUrl = generateStatusWhatsAppUrl(updatedOrderForWa, 'waiting_auth', budgetModalNote || 'Presupuesto elaborado en taller');
-      window.open(waUrl, '_blank', 'noopener,noreferrer');
+      const waMsg = (() => { try { return new URL(waUrl).searchParams.get('text') || ''; } catch { return ''; } })();
+      if (waMsg && updatedOrderForWa?.customer?.phone) {
+        api.sendWhatsAppDirect(updatedOrderForWa.customer.phone, waMsg).catch(() => {
+          window.open(waUrl, '_blank', 'noopener,noreferrer');
+        });
+      } else {
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
+      }
     }
 
     setIsBudgetModalOpen(false);

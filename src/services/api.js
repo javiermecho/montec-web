@@ -650,7 +650,42 @@ export const api = {
   createGasto,
   updateGasto,
   deleteGasto,
-  getMonthlyBalance
+  getMonthlyBalance,
+  getWhatsAppStatus: async () => {
+    const res = await fetch(`${getApiBaseUrl()}/whatsapp/status`, {
+      headers: { Authorization: `Bearer ${getAuthToken()}` }
+    });
+    return res.json();
+  },
+  connectWhatsAppSession: async () => {
+    const res = await fetch(`${getApiBaseUrl()}/whatsapp/connect`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${getAuthToken()}` }
+    });
+    return res.json();
+  },
+  disconnectWhatsAppSession: async () => {
+    const res = await fetch(`${getApiBaseUrl()}/whatsapp/disconnect`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${getAuthToken()}` }
+    });
+    return res.json();
+  },
+  sendWhatsAppDirect: async (phone, message) => {
+    const res = await fetch(`${getApiBaseUrl()}/whatsapp/send`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${getAuthToken()}`
+      },
+      body: JSON.stringify({ phone, message })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'No se pudo enviar por WhatsApp directo');
+    }
+    return data;
+  }
 };
 
 export default api;

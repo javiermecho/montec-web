@@ -7,6 +7,13 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { query, isDbConnected, initDatabaseSchema } from './db/index.js';
 import {
+  initWhatsAppService,
+  connectWhatsApp,
+  disconnectWhatsApp,
+  getWhatsAppStatus,
+  sendWhatsAppMessage
+} from './services/whatsappService.js';
+import {
   hashPassword,
   verifyPassword,
   signToken,
@@ -2839,6 +2846,44 @@ app.get('/api/seo/sites', requireAdmin, async (req, res) => {
   }
 });
 
+// ============================================================================
+// WHATSAPP DIRECTO (QR + ENVÍO EN SEGUNDO PLANO CON BAILEYS)
+// ============================================================================
+app.get('/api/whatsapp/status', requireAuth, (req, res) => {
+  res.json({ success: true, ...getWhatsAppStatus() });
+});
+
+app.post('/api/whatsapp/connect', requireAuth, async (req, res) => {
+  try {
+    const status = await connectWhatsApp();
+    res.json({ success: true, ...status });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/whatsapp/disconnect', requireAuth, async (req, res) => {
+  try {
+    const status = await disconnectWhatsApp();
+    res.json({ success: true, ...status });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/whatsapp/send', requireAuth, async (req, res) => {
+  try {
+    const { phone, message } = req.body || {};
+    if (!phone || !message) {
+      return res.status(400).json({ success: false, error: 'Falta teléfono o mensaje.' });
+    }
+    const result = await sendWhatsAppMessage(phone, message);
+    res.json({ success: true, ...result });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
 // Inicio del servidor en 0.0.0.0 para compatibilidad total con contenedores (Railway, Docker)
 app.listen(PORT, '0.0.0.0', async () => {
   console.log(`
@@ -2855,6 +2900,7 @@ app.listen(PORT, '0.0.0.0', async () => {
     await initDatabaseSchema();
     await ensureInitialUsers();
     await loadCredentialsFromDb();
+    await initWhatsAppService({ query });
   } catch (e) {
     console.warn('⚠️ No se pudo auto-inicializar esquema al arranque:', e.message);
   }

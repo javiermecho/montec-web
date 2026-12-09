@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import WhatsAppLinkCard from './WhatsAppLinkCard';
 import {
   Store,
   MapPin,
@@ -755,6 +756,8 @@ export default function LocalSettingsTab() {
             </div>
           </div>
         )}
+
+        <WhatsAppLinkCard isLight={isLight} />
 
       </form>
     </div>

@@ -1,0 +1,219 @@
+import makeWASocket, {
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  useMultiFileAuthState
+} from '@whiskeysockets/baileys';
+import QRCode from 'qrcode';
+import fs from 'fs';
+import path from 'path';
+import os from 'os';
+
+const AUTH_DIR = path.join(os.tmpdir(), 'montec-wa-auth');
+const DB_KEY = 'whatsapp_session_files';
+
+let sock = null;
+let qrDataUrl = null;
+let connectionStatus = 'disconnected'; // 'disconnected' | 'connecting' | 'qr' | 'connected'
+let connectedPhone = null;
+let connectedName = null;
+let lastError = null;
+let poolRef = null;
+let saveTimer = null;
+
+function formatArPhone(raw = '') {
+  let digits = String(raw).replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  if (!digits.startsWith('54')) {
+    if (digits.startsWith('9')) digits = `54${digits}`;
+    else digits = `549${digits}`;
+  } else if (digits.startsWith('54') && !digits.startsWith('549') && digits.length === 12) {
+    digits = `549${digits.slice(2)}`;
+  }
+  return digits;
+}
+
+async function restoreAuthFromDb() {
+  if (!poolRef) return;
+  try {
+    const res = await poolRef.query('SELECT value FROM app_settings WHERE key = $1', [DB_KEY]);
+    if (res.rows.length > 0 && res.rows[0].value) {
+      const files = JSON.parse(res.rows[0].value);
+      fs.mkdirSync(AUTH_DIR, { recursive: true });
+      for (const [name, content] of Object.entries(files)) {
+        fs.writeFileSync(path.join(AUTH_DIR, name), content, 'utf8');
+      }
+      console.log(`✅ [WhatsApp] Sesión restaurada desde PostgreSQL (${Object.keys(files).length} archivos).`);
+    }
+  } catch (err) {
+    console.warn('⚠️ [WhatsApp] No se pudo restaurar sesión desde DB:', err.message);
+  }
+}
+
+function scheduleSaveAuthToDb() {
+  if (!poolRef) return;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      if (!fs.existsSync(AUTH_DIR)) return;
+      const files = {};
+      for (const name of fs.readdirSync(AUTH_DIR)) {
+        const full = path.join(AUTH_DIR, name);
+        if (fs.statSync(full).isFile()) {
+          files[name] = fs.readFileSync(full, 'utf8');
+        }
+      }
+      await poolRef.query(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ($1, $2, NOW())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        [DB_KEY, JSON.stringify(files)]
+      );
+    } catch (err) {
+      console.warn('⚠️ [WhatsApp] Error guardando sesión en DB:', err.message);
+    }
+  }, 1500);
+}
+
+async function clearAuthEverywhere() {
+  try {
+    if (fs.existsSync(AUTH_DIR)) fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+  } catch {}
+  if (poolRef) {
+    try {
+      await poolRef.query('DELETE FROM app_settings WHERE key = $1', [DB_KEY]);
+    } catch {}
+  }
+}
+
+export async function initWhatsAppService(pool) {
+  poolRef = pool;
+  await restoreAuthFromDb();
+  // Si ya había credenciales guardadas, reconectar automáticamente en segundo plano
+  if (fs.existsSync(path.join(AUTH_DIR, 'creds.json'))) {
+    connectWhatsApp().catch((e) => console.warn('⚠️ [WhatsApp] Auto-reconexión falló:', e.message));
+  }
+}
+
+export async function connectWhatsApp() {
+  if (connectionStatus === 'connected' && sock) {
+    return getWhatsAppStatus();
+  }
+  if (connectionStatus === 'connecting' || connectionStatus === 'qr') {
+    return getWhatsAppStatus();
+  }
+
+  connectionStatus = 'connecting';
+  lastError = null;
+  qrDataUrl = null;
+  fs.mkdirSync(AUTH_DIR, { recursive: true });
+
+  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+  const { version } = await fetchLatestBaileysVersion();
+
+  sock = makeWASocket({
+    version,
+    auth: state,
+    printQRInTerminal: false,
+    browser: ['Montec Taller', 'Chrome', '1.0.0'],
+    syncFullHistory: false
+  });
+
+  sock.ev.on('creds.update', async () => {
+    await saveCreds();
+    scheduleSaveAuthToDb();
+  });
+
+  sock.ev.on('connection.update', async (update) => {
+    const { connection, lastDisconnect, qr } = update;
+
+    if (qr) {
+      connectionStatus = 'qr';
+      try {
+        qrDataUrl = await QRCode.toDataURL(qr, { width: 280, margin: 2 });
+      } catch (e) {
+        lastError = e.message;
+      }
+    }
+
+    if (connection === 'open') {
+      connectionStatus = 'connected';
+      qrDataUrl = null;
+      lastError = null;
+      const userId = sock?.user?.id || '';
+      connectedPhone = userId.split(':')[0].split('@')[0] || null;
+      connectedName = sock?.user?.name || 'WhatsApp Vinculado';
+      scheduleSaveAuthToDb();
+      console.log(`✅ [WhatsApp] Conectado como ${connectedName} (${connectedPhone})`);
+    }
+
+    if (connection === 'close') {
+      const statusCode = lastDisconnect?.error?.output?.statusCode;
+      const loggedOut = statusCode === DisconnectReason.loggedOut;
+      sock = null;
+      qrDataUrl = null;
+
+      if (loggedOut) {
+        connectionStatus = 'disconnected';
+        connectedPhone = null;
+        connectedName = null;
+        await clearAuthEverywhere();
+        console.log('ℹ️ [WhatsApp] Sesión cerrada desde el teléfono.');
+      } else {
+        connectionStatus = 'disconnected';
+        // Reconexión automática ante caídas temporales
+        setTimeout(() => {
+          if (fs.existsSync(path.join(AUTH_DIR, 'creds.json'))) {
+            connectWhatsApp().catch(() => {});
+          }
+        }, 3000);
+      }
+    }
+  });
+
+  return getWhatsAppStatus();
+}
+
+export async function disconnectWhatsApp() {
+  try {
+    if (sock) {
+      await sock.logout().catch(() => {});
+      sock.end(undefined);
+    }
+  } catch {}
+  sock = null;
+  qrDataUrl = null;
+  connectionStatus = 'disconnected';
+  connectedPhone = null;
+  connectedName = null;
+  await clearAuthEverywhere();
+  return getWhatsAppStatus();
+}
+
+export function getWhatsAppStatus() {
+  return {
+    connected: connectionStatus === 'connected',
+    status: connectionStatus,
+    qrDataUrl,
+    phone: connectedPhone,
+    name: connectedName,
+    error: lastError
+  };
+}
+
+export async function sendWhatsAppMessage(rawPhone, text) {
+  if (connectionStatus !== 'connected' || !sock) {
+    throw new Error('WhatsApp no está vinculado. Escaneá el QR en Configuración primero.');
+  }
+  const clean = formatArPhone(rawPhone);
+  if (!clean || clean.length < 10) {
+    throw new Error('Número de teléfono inválido.');
+  }
+  const jid = `${clean}@s.whatsapp.net`;
+  const result = await sock.sendMessage(jid, { text: String(text || '') });
+  return {
+    ok: true,
+    to: clean,
+    messageId: result?.key?.id || null
+  };
+}
