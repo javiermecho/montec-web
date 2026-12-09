@@ -1368,7 +1368,7 @@ export function DataProvider({ children }) {
       email: String(customerData?.email || '').trim()
     };
 
-    setRepairOrders((prev) =>
+    setOrders((prev) =>
       prev.map((o) => {
         if (o.id !== orderId && o.orderNumber !== orderId) return o;
         return {
