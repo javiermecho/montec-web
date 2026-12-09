@@ -651,6 +651,21 @@ export const api = {
   updateGasto,
   deleteGasto,
   getMonthlyBalance,
+  updateOrderCustomer: async (orderId, customerData) => {
+    const res = await fetch(`${getApiBaseUrl()}/orders/${encodeURIComponent(orderId)}/customer`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${getAuthToken()}`
+      },
+      body: JSON.stringify(customerData)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'No se pudieron actualizar los datos del cliente');
+    }
+    return data;
+  },
   getWhatsAppStatus: async () => {
     const res = await fetch(`${getApiBaseUrl()}/whatsapp/status`, {
       headers: { Authorization: `Bearer ${getAuthToken()}` }

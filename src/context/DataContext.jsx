@@ -1360,6 +1360,35 @@ export function DataProvider({ children }) {
     }
   };
 
+  const updateOrderCustomer = async (orderId, customerData) => {
+    const cleanCustomer = {
+      name: String(customerData?.name || '').trim(),
+      docNumber: String(customerData?.docNumber || '').trim(),
+      phone: String(customerData?.phone || '').trim(),
+      email: String(customerData?.email || '').trim()
+    };
+
+    setRepairOrders((prev) =>
+      prev.map((o) => {
+        if (o.id !== orderId && o.orderNumber !== orderId) return o;
+        return {
+          ...o,
+          customer: {
+            ...(o.customer || {}),
+            ...cleanCustomer
+          }
+        };
+      })
+    );
+
+    try {
+      await api.updateOrderCustomer(orderId, cleanCustomer);
+    } catch (err) {
+      console.warn('⚠️ Error sincronizando datos del cliente en backend:', err.message);
+      throw err;
+    }
+  };
+
   const updateOrderBudget = async (orderId, newBudgetTotal, note = '', operator = 'Taller Montec') => {
     const budgetNum = parseFloat(newBudgetTotal) || 0;
 
@@ -3241,6 +3270,7 @@ export function DataProvider({ children }) {
       logoutEmployee,
       createRepairOrder,
       updateRepairOrder,
+      updateOrderCustomer,
       updateOrderPartCost,
       updateOrderBudget,
       markOrderAsInvoiced,

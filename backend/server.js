@@ -965,6 +965,71 @@ app.patch('/api/orders/:id/part-cost', requireAuth, async (req, res) => {
 });
 
 // Actualizar presupuesto / valor total acordado de una orden
+app.patch('/api/orders/:id/customer', requireAuth, async (req, res) => {
+  const { id } = req.params;
+  const { name, docNumber, phone, email, operator } = req.body || {};
+  const dbConnected = await isDbConnected();
+
+  if (!dbConnected) {
+    return res.status(503).json({ error: 'Base de datos no disponible' });
+  }
+
+  try {
+    const isNum = !isNaN(parseInt(id, 10)) && String(parseInt(id, 10)) === String(id);
+    const existingRes = await query(
+      isNum
+        ? 'SELECT * FROM repair_orders WHERE id = $1 LIMIT 1'
+        : 'SELECT * FROM repair_orders WHERE LOWER(order_number) = LOWER($1) LIMIT 1',
+      [id]
+    );
+    if (existingRes.rowCount === 0) {
+      return res.status(404).json({ error: 'Orden no encontrada' });
+    }
+
+    const currentOrder = existingRes.rows[0];
+    const existingClientData = typeof currentOrder.client_data === 'object' && currentOrder.client_data !== null
+      ? currentOrder.client_data
+      : JSON.parse(currentOrder.client_data || '{}');
+
+    const newName = String(name ?? existingClientData.name ?? currentOrder.client_name ?? '').trim() || currentOrder.client_name;
+    const newPhone = String(phone ?? existingClientData.phone ?? currentOrder.client_phone ?? '').trim();
+    const newDoc = String(docNumber ?? existingClientData.docNumber ?? '').trim();
+    const newEmail = String(email ?? existingClientData.email ?? '').trim();
+
+    const updatedClientData = {
+      ...existingClientData,
+      name: newName,
+      phone: newPhone,
+      docNumber: newDoc,
+      email: newEmail
+    };
+
+    const currentLogs = Array.isArray(currentOrder.logs) ? currentOrder.logs : [];
+    const newLog = {
+      date: new Date().toISOString(),
+      action: 'Datos del Cliente Actualizados',
+      note: `Cliente actualizado: ${newName}${newPhone ? ` (${newPhone})` : ''}`,
+      operator: operator || 'Taller Montec'
+    };
+
+    await query(
+      `UPDATE repair_orders
+       SET client_name = $1,
+           client_phone = $2,
+           client_data = $3::jsonb,
+           logs = $4::jsonb,
+           updated_at = NOW()
+       WHERE id = $5`,
+      [newName, newPhone, JSON.stringify(updatedClientData), JSON.stringify([...currentLogs, newLog]), currentOrder.id]
+    );
+
+    res.json({ success: true, customer: updatedClientData });
+  } catch (error) {
+    console.error('Error actualizando cliente de orden:', error);
+    res.status(500).json({ error: error.message || 'Error actualizando datos del cliente' });
+  }
+});
+
 app.patch('/api/orders/:id/budget', requireAuth, async (req, res) => {
   const { id } = req.params;
   const { budgetTotal, note, operator } = req.body;
