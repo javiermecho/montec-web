@@ -301,6 +301,25 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
   // Modal para Asignar / Modificar Presupuesto
   const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
   const [waConfirmModal, setWaConfirmModal] = useState(null);
+
+  const openWaPreview = (order, waUrl, customMsg = '') => {
+    let text = customMsg;
+    if (!text && waUrl) {
+      try {
+        text = new URL(waUrl).searchParams.get('text') || '';
+      } catch {
+        text = '';
+      }
+    }
+    setWaConfirmModal({
+      phone: order?.customer?.phone || '',
+      customerName: order?.customer?.name || 'Cliente',
+      message: text,
+      fallbackUrl: waUrl || '',
+      sending: false,
+      error: null
+    });
+  };
   const [budgetModalValue, setBudgetModalValue] = useState('');
   const [budgetModalNote, setBudgetModalNote] = useState('');
   const [budgetModalSendWhatsApp, setBudgetModalSendWhatsApp] = useState(true);
@@ -1089,19 +1108,21 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
                         </div>
                         <div className="text-[11px] flex items-center gap-2 mt-0.5">
                           {order.customer?.phone && (
-                            <a 
-                              href={buildWhatsAppLink(order.customer.phone, `¡Hola ${order.customer?.name || ''}! Te contactamos de ${businessConfig?.business?.fantasyName || 'MONTEC'} respecto a tu orden de reparación ${order.orderNumber} (${order.device?.brand || ''} ${order.device?.model || ''}).`)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className={`flex items-center gap-1 font-mono font-semibold ${
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const msg = `¡Hola ${order.customer?.name || ''}! Te contactamos de ${businessConfig?.business?.fantasyName || 'MONTEC'} respecto a tu orden de reparación ${order.orderNumber} (${order.device?.brand || ''} ${order.device?.model || ''}).`;
+                                openWaPreview(order, buildWhatsAppLink(order.customer.phone, msg), msg);
+                              }}
+                              className={`flex items-center gap-1 font-mono font-semibold cursor-pointer ${
                                 isLight ? 'text-emerald-600 hover:text-emerald-700' : 'text-emerald-400 hover:text-emerald-300'
                               }`}
-                              title={`Abrir chat con ${order.customer?.name || 'cliente'}`}
+                              title={`Enviar WhatsApp a ${order.customer?.name || 'cliente'}`}
                             >
                               <MessageSquare className="w-3 h-3" />
                               <span>{order.customer.phone}</span>
-                            </a>
+                            </button>
                           )}
                           {order.customer?.docNumber && (
                             <span className={`text-[10px] font-mono ${
@@ -1305,17 +1326,19 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
                           </button>
 
                           {order.customer?.phone && (
-                            <a
-                              href={generateStatusWhatsAppUrl(order, order.status, '')}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openWaPreview(order, generateStatusWhatsAppUrl(order, order.status, ''));
+                              }}
                               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                                 isLight ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200' : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30'
                               }`}
                               title="Enviar WhatsApp de estado actual"
                             >
                               <MessageSquare className="w-3.5 h-3.5" />
-                            </a>
+                            </button>
                           )}
 
                           {effectiveIsAdmin && (
@@ -1434,15 +1457,14 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
             </button>
 
             {selectedOrder.customer?.phone && (
-              <a
-                href={generateStatusWhatsAppUrl(selectedOrder, selectedOrder.status, '')}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => openWaPreview(selectedOrder, generateStatusWhatsAppUrl(selectedOrder, selectedOrder.status, ''))}
                 className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-md shadow-emerald-600/20"
               >
                 <MessageSquare className="w-4 h-4" />
                 <span>WhatsApp</span>
-              </a>
+              </button>
             )}
           </div>
         </div>
@@ -1624,15 +1646,17 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
                           {selectedOrder.customer?.phone || 'Sin teléfono'}
                         </span>
                         {selectedOrder.customer?.phone && (
-                          <a
-                            href={`https://wa.me/549${selectedOrder.customer.phone.replace(/[^0-9]/g, '')}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const msg = `¡Hola ${selectedOrder.customer?.name || ''}! Te contactamos de ${businessConfig?.business?.fantasyName || 'MONTEC'} por tu orden ${selectedOrder.orderNumber}.`;
+                              openWaPreview(selectedOrder, buildWhatsAppLink(selectedOrder.customer.phone, msg), msg);
+                            }}
                             className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/30 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
                           >
                             <MessageSquare className="w-3 h-3" />
                             <span>Chat</span>
-                          </a>
+                          </button>
                         )}
                       </div>
                     </div>
@@ -2655,15 +2679,14 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
             </button>
 
             {selectedOrder.customer?.phone && (
-              <a
-                href={generateStatusWhatsAppUrl(selectedOrder, selectedOrder.status, '')}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => openWaPreview(selectedOrder, generateStatusWhatsAppUrl(selectedOrder, selectedOrder.status, ''))}
                 className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
                 <span>WhatsApp</span>
-              </a>
+              </button>
             )}
 
             {effectiveIsAdmin && (
@@ -3404,6 +3427,25 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
               />
             </div>
 
+            {waConfirmModal.error && (
+              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex flex-wrap items-center justify-between gap-2">
+                <span>⚠️ {waConfirmModal.error}</span>
+                {waConfirmModal.fallbackUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = waConfirmModal.fallbackUrl;
+                      setWaConfirmModal(null);
+                      window.open(url, '_blank', 'noopener,noreferrer');
+                    }}
+                    className="underline font-bold text-white cursor-pointer"
+                  >
+                    Abrir en navegador
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
@@ -3418,13 +3460,12 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
                 disabled={waConfirmModal.sending || !waConfirmModal.message.trim()}
                 onClick={async () => {
                   const modal = waConfirmModal;
-                  setWaConfirmModal((prev) => prev ? { ...prev, sending: true } : null);
+                  setWaConfirmModal((prev) => prev ? { ...prev, sending: true, error: null } : null);
                   try {
                     await api.sendWhatsAppDirect(modal.phone, modal.message);
                     setWaConfirmModal(null);
-                  } catch {
-                    setWaConfirmModal(null);
-                    window.open(modal.fallbackUrl, '_blank', 'noopener,noreferrer');
+                  } catch (err) {
+                    setWaConfirmModal((prev) => prev ? { ...prev, sending: false, error: err?.message || 'No se pudo enviar por WhatsApp directo.' } : null);
                   }
                 }}
                 className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-black cursor-pointer transition-colors"

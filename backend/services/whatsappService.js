@@ -38,12 +38,15 @@ async function restoreAuthFromDb() {
   try {
     const res = await poolRef.query('SELECT value FROM app_settings WHERE key = $1', [DB_KEY]);
     if (res.rows.length > 0 && res.rows[0].value) {
-      const files = JSON.parse(res.rows[0].value);
-      fs.mkdirSync(AUTH_DIR, { recursive: true });
-      for (const [name, content] of Object.entries(files)) {
-        fs.writeFileSync(path.join(AUTH_DIR, name), content, 'utf8');
+      const raw = res.rows[0].value;
+      const files = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (files && typeof files === 'object') {
+        fs.mkdirSync(AUTH_DIR, { recursive: true });
+        for (const [name, content] of Object.entries(files)) {
+          fs.writeFileSync(path.join(AUTH_DIR, name), typeof content === 'string' ? content : JSON.stringify(content), 'utf8');
+        }
+        console.log(`✅ [WhatsApp] Sesión restaurada desde PostgreSQL (${Object.keys(files).length} archivos).`);
       }
-      console.log(`✅ [WhatsApp] Sesión restaurada desde PostgreSQL (${Object.keys(files).length} archivos).`);
     }
   } catch (err) {
     console.warn('⚠️ [WhatsApp] No se pudo restaurar sesión desde DB:', err.message);
@@ -95,11 +98,11 @@ export async function initWhatsAppService(pool) {
   }
 }
 
-export async function connectWhatsApp() {
+export async function connectWhatsApp(force = false) {
   if (connectionStatus === 'connected' && sock) {
     return getWhatsAppStatus();
   }
-  if (connectionStatus === 'connecting' || connectionStatus === 'qr') {
+  if (!force && (connectionStatus === 'connecting' || connectionStatus === 'qr') && sock) {
     return getWhatsAppStatus();
   }
 
@@ -150,6 +153,7 @@ export async function connectWhatsApp() {
     if (connection === 'close') {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const loggedOut = statusCode === DisconnectReason.loggedOut;
+      const restartRequired = statusCode === DisconnectReason.restartRequired || statusCode === 515;
       sock = null;
       qrDataUrl = null;
 
@@ -159,14 +163,24 @@ export async function connectWhatsApp() {
         connectedName = null;
         await clearAuthEverywhere();
         console.log('ℹ️ [WhatsApp] Sesión cerrada desde el teléfono.');
+      } else if (restartRequired) {
+        // Después de escanear el QR, WhatsApp exige reiniciar el socket (515): mantener estado 'connecting' y reconectar ya
+        connectionStatus = 'connecting';
+        console.log('🔄 [WhatsApp] Reinicio requerido tras escaneo (515), reconectando...');
+        setTimeout(() => {
+          connectWhatsApp(true).catch((e) => {
+            connectionStatus = 'disconnected';
+            lastError = e.message;
+          });
+        }, 600);
       } else {
         connectionStatus = 'disconnected';
-        // Reconexión automática ante caídas temporales
-        setTimeout(() => {
-          if (fs.existsSync(path.join(AUTH_DIR, 'creds.json'))) {
-            connectWhatsApp().catch(() => {});
-          }
-        }, 3000);
+        console.log(`⚠️ [WhatsApp] Conexión cerrada (code=${statusCode || 'unknown'}).`);
+        if (fs.existsSync(path.join(AUTH_DIR, 'creds.json'))) {
+          setTimeout(() => {
+            connectWhatsApp(true).catch(() => {});
+          }, 3000);
+        }
       }
     }
   });

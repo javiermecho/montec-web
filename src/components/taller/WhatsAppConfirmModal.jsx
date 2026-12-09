@@ -4,10 +4,12 @@ import api from '../../services/api';
 export default function WhatsAppConfirmModal({ isOpen, onClose, phone = '', customerName = 'Cliente', initialMessage = '', fallbackUrl = '' }) {
   const [message, setMessage] = useState(initialMessage);
   const [sending, setSending] = useState(false);
+  const [errorMsg, setErrorMsg] = useState(null);
 
   useEffect(() => {
     setMessage(initialMessage || '');
     setSending(false);
+    setErrorMsg(null);
   }, [initialMessage, isOpen]);
 
   if (!isOpen) return null;
@@ -41,6 +43,24 @@ export default function WhatsAppConfirmModal({ isOpen, onClose, phone = '', cust
           />
         </div>
 
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span>⚠️ {errorMsg}</span>
+            {fallbackUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+                }}
+                className="underline font-bold text-white cursor-pointer"
+              >
+                Abrir en navegador
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="flex items-center justify-end gap-2.5 pt-2">
           <button
             type="button"
@@ -55,15 +75,13 @@ export default function WhatsAppConfirmModal({ isOpen, onClose, phone = '', cust
             disabled={sending || !message.trim()}
             onClick={async () => {
               setSending(true);
+              setErrorMsg(null);
               try {
                 await api.sendWhatsAppDirect(phone, message);
                 onClose();
-              } catch {
+              } catch (err) {
                 setSending(false);
-                onClose();
-                if (fallbackUrl) {
-                  window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
-                }
+                setErrorMsg(err?.message || 'No se pudo enviar por WhatsApp directo.');
               }
             }}
             className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-black cursor-pointer transition-colors"
