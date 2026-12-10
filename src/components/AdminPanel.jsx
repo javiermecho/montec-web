@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Lock,
@@ -35,7 +35,9 @@ import {
   MessageSquare,
   TrendingUp,
   BrainCircuit,
-  MousePointerClick
+  MousePointerClick,
+  ChevronDown,
+  History
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
@@ -56,6 +58,7 @@ import MonthlyBalanceTab from './admin/MonthlyBalanceTab';
 import LocalSettingsTab from './taller/LocalSettingsTab';
 import WhatsAppTemplatesTab from './admin/WhatsAppTemplatesTab';
 import SalesCloserAssistantTab from './taller/SalesCloserAssistantTab';
+import WhatsAppHistoryTab from './taller/WhatsAppHistoryTab';
 import RepairOrderReceiver from './taller/RepairOrderReceiver';
 import UnifiedDeliveryModal from './taller/UnifiedDeliveryModal';
 import ErrorBoundary from './common/ErrorBoundary';
@@ -173,6 +176,29 @@ export default function AdminPanel() {
 
   // Exportar respaldo en la nube y archivo JSON (declarado antes de retornos condicionales)
   const [isBackingUp, setIsBackingUp] = useState(false);
+
+  // Estado de menús desplegables de navegación del administrador
+  const [openNavGroup, setOpenNavGroup] = useState(null);
+  const navBarRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (navBarRef.current && !navBarRef.current.contains(event.target)) {
+        setOpenNavGroup(null);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setOpenNavGroup(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
 
   // Mostrar alerta toast temporal
   const showToast = (msg) => {
@@ -420,193 +446,170 @@ export default function AdminPanel() {
         </div>
       </header>
 
-      {/* Barra de Pestañas de Navegación - Siempre oscura y coordinada */}
-      <div className="admin-tabs-bar bg-[#0f0f12] border-b border-zinc-800/80 px-4 sm:px-6 flex items-center gap-2 overflow-x-auto py-2 shrink-0">
-        <button
-          onClick={() => setActiveTab('models')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${activeTab === 'models'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <Smartphone className="w-4 h-4" />
-          <span> Modelos ({models.length})</span>
-        </button>
+      {/* Barra de Pestañas de Navegación Agrupada con Listas Desplegables */}
+      {(() => {
+        const navGroups = [
+          {
+            id: 'taller_costos',
+            label: 'Taller & Costos',
+            icon: Wrench,
+            iconClass: 'text-orange-400',
+            items: [
+              { id: 'iphone_lab', label: 'Costo iPhone', desc: 'Laboratorio y márgenes Apple', icon: Sparkles, iconClass: 'text-amber-300' },
+              { id: 'pricing', label: 'Costo Android', desc: 'Reglas de mano de obra y precios', icon: Wrench, iconClass: 'text-orange-400' },
+              { id: 'parts_search', label: 'Buscar Repuestos', desc: 'Catálogo de proveedores mayoristas', icon: Search, iconClass: 'text-sky-400' },
+              { id: 'models', label: `Modelos (${models.length})`, desc: 'Base de equipos compatibles', icon: Smartphone, iconClass: 'text-zinc-300' }
+            ]
+          },
+          {
+            id: 'finanzas',
+            label: 'Ventas & Finanzas',
+            icon: Receipt,
+            iconClass: 'text-emerald-400',
+            items: [
+              { id: 'sales', label: `Ventas Diarias (${sales?.length || 0})`, desc: 'Caja del día y comprobantes', icon: Receipt, iconClass: 'text-emerald-400' },
+              { id: 'expenses', label: `Gastos & Cierre de Mes (${expenses?.length || 0})`, desc: 'Balance mensual y egresos', icon: DollarSign, iconClass: 'text-amber-400' },
+              { id: 'inventory', label: `Inventario (${inventory?.length || accessories?.length || 0})`, desc: 'Stock de accesorios y productos', icon: Boxes, iconClass: 'text-purple-400', matchIds: ['inventory', 'accessories'] }
+            ]
+          },
+          {
+            id: 'google',
+            label: 'Google & Datos',
+            icon: BarChart3,
+            iconClass: 'text-sky-400',
+            items: [
+              { id: 'analytics', label: 'Google Analytics', desc: 'Tráfico y conversiones del sitio', icon: BarChart3, iconClass: 'text-emerald-400' },
+              { id: 'google_ads', label: 'Google Ads', desc: 'Campañas, costos y estado', icon: TrendingUp, iconClass: 'text-amber-400' },
+              { id: 'search_console', label: 'SEO / Search Console', desc: 'Posicionamiento y búsquedas', icon: Search, iconClass: 'text-sky-400' },
+              { id: 'smart_alerts', label: 'Alertas Inteligentes (IA)', desc: 'Diagnósticos y oportunidades', icon: BrainCircuit, iconClass: 'text-purple-400' }
+            ]
+          },
+          {
+            id: 'whatsapp',
+            label: 'WhatsApp',
+            icon: MessageSquare,
+            iconClass: 'text-emerald-400',
+            items: [
+              { id: 'whatsapp_templates', label: 'WhatsApp & Plantillas', desc: 'Conexión QR y mensajes automáticos', icon: MessageSquare, iconClass: 'text-emerald-400' },
+              { id: 'whatsapp_closer', label: 'Cierre WhatsApp', desc: 'Asistente de ventas y seguimiento', icon: Zap, iconClass: 'text-amber-400' },
+              { id: 'whatsapp_history', label: 'Historial de Envíos', desc: 'Mensajes enviados y estado de entrega', icon: History, iconClass: 'text-sky-400' }
+            ]
+          },
+          {
+            id: 'config',
+            label: 'Configuración',
+            icon: Sliders,
+            iconClass: 'text-zinc-300',
+            items: [
+              { id: 'local_settings', label: 'Mi Local & AFIP', desc: 'Datos fiscales, ARCA y sucursal', icon: Store, iconClass: 'text-orange-400' },
+              { id: 'settings', label: 'Ajustes del Sistema', desc: 'Respaldos, credenciales y general', icon: Sliders, iconClass: 'text-zinc-300' }
+            ]
+          }
+        ];
 
-        <button
-          onClick={() => setActiveTab('orders')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${activeTab === 'orders'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <ClipboardList className="w-4 h-4 text-emerald-400" />
-          <span>Órdenes ({orders.length})</span>
-        </button>
+        const handleSelectTab = (tabId) => {
+          setActiveTab(tabId);
+          setOpenNavGroup(null);
+        };
 
-        <button
-          onClick={() => setActiveTab('parts_search')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${activeTab === 'parts_search'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <Search className="w-4 h-4 text-orange-400" />
-          <span>Buscar Repuestos </span>
-        </button>
+        return (
+          <nav
+            ref={navBarRef}
+            className="admin-tabs-bar relative z-30 bg-[#0f0f12] border-b border-zinc-800/80 px-4 sm:px-6 flex flex-wrap items-center gap-2 py-2 shrink-0"
+          >
+            {/* Acceso directo principal: Órdenes */}
+            <button
+              type="button"
+              onClick={() => handleSelectTab('orders')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                activeTab === 'orders'
+                  ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
+                  : 'text-zinc-300 hover:text-white hover:bg-zinc-800/70'
+              }`}
+            >
+              <ClipboardList className={`w-4 h-4 ${activeTab === 'orders' ? 'text-white' : 'text-emerald-400'}`} />
+              <span>Órdenes ({orders.length})</span>
+            </button>
 
-        <button
-          onClick={() => setActiveTab('iphone_lab')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${activeTab === 'iphone_lab'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <Sparkles className="w-4 h-4 text-amber-300" />
-          <span> Costo iPhone</span>
-        </button>
+            {/* Menús desplegables agrupados */}
+            {navGroups.map((group) => {
+              const GroupIcon = group.icon;
+              const activeItem = group.items.find((item) =>
+                item.matchIds ? item.matchIds.includes(activeTab) : item.id === activeTab
+              );
+              const isGroupActive = Boolean(activeItem);
+              const isOpen = openNavGroup === group.id;
 
-        <button
-          onClick={() => setActiveTab('pricing')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${activeTab === 'pricing'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <Wrench className="w-4 h-4" />
-          <span> Costo Android </span>
-        </button>
+              return (
+                <div key={group.id} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setOpenNavGroup(isOpen ? null : group.id)}
+                    aria-expanded={isOpen}
+                    className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer border ${
+                      isGroupActive
+                        ? 'bg-[#FF5500] text-white border-[#FF5500] shadow-[0_0_15px_rgba(255,85,0,0.35)]'
+                        : isOpen
+                          ? 'bg-zinc-800 text-white border-zinc-700'
+                          : 'text-zinc-300 hover:text-white hover:bg-zinc-800/70 border-transparent'
+                    }`}
+                  >
+                    <GroupIcon className={`w-4 h-4 ${isGroupActive ? 'text-white' : group.iconClass}`} />
+                    <span>{group.label}</span>
+                    {activeItem && (
+                      <span className="hidden md:inline-block px-2 py-0.5 rounded-md bg-black/25 text-[11px] font-medium text-white/95">
+                        {activeItem.label.replace(/\s*\(\d+\)$/, '')}
+                      </span>
+                    )}
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`}
+                    />
+                  </button>
 
+                  {isOpen && (
+                    <div className="absolute left-0 mt-2 w-64 sm:w-72 rounded-2xl bg-[#16161b] border border-zinc-700/80 shadow-[0_16px_40px_rgba(0,0,0,0.65)] p-1.5 z-50 animate-fadeIn">
+                      {group.items.map((item) => {
+                        const ItemIcon = item.icon;
+                        const isItemActive = item.matchIds
+                          ? item.matchIds.includes(activeTab)
+                          : activeTab === item.id;
 
-        <button
-          onClick={() => setActiveTab('inventory')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${activeTab === 'inventory' || activeTab === 'accessories'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <Boxes className="w-4 h-4 text-purple-400" />
-          <span>Inventario ({inventory?.length || accessories?.length || 0})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('sales')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${activeTab === 'sales'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <Receipt className="w-4 h-4 text-emerald-400" />
-          <span>Ventas Diarias ({sales?.length || 0})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('expenses')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${activeTab === 'expenses'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <DollarSign className="w-4 h-4 text-amber-400" />
-          <span>Gastos & Cierre de Mes ({expenses?.length || 0})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('analytics')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${activeTab === 'analytics'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <BarChart3 className="w-4 h-4 text-emerald-400" />
-          <span>Google Analytic </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('google_ads')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer ${activeTab === 'google_ads'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-amber-300 hover:text-white bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20'
-            }`}
-        >
-          <TrendingUp className="w-4 h-4 text-amber-400" />
-          <span>Google Ads</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white shadow-sm flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-            2 Rechazadas
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('search_console')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer ${activeTab === 'search_console'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <Search className="w-4 h-4 text-sky-400" />
-          <span>SEO / Search Console</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('smart_alerts')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer ${activeTab === 'smart_alerts'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-purple-300 hover:text-white bg-purple-500/10 border border-purple-500/30 hover:bg-purple-500/20'
-            }`}
-        >
-          <BrainCircuit className="w-4 h-4 text-purple-400" />
-          <span>Alertas Inteligentes (IA)</span>
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-            4 Alertas
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('local_settings')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${activeTab === 'local_settings'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <Store className="w-4 h-4 text-orange-400" />
-          <span>Mi Local & AFIP</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('whatsapp_templates')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${activeTab === 'whatsapp_templates'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <MessageSquare className="w-4 h-4 text-emerald-400" />
-          <span>WhatsApp & Plantillas</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('whatsapp_closer')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${activeTab === 'whatsapp_closer'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-emerald-400/90 hover:text-white hover:bg-zinc-800/60'
-            }`}
-          title="Asistente de Cierre de Reparaciones y Conversión WhatsApp"
-        >
-          <MessageSquare className="w-4 h-4 text-emerald-400" />
-          <span>Cierre WhatsApp</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('settings')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${activeTab === 'settings'
-              ? 'bg-[#FF5500] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-        >
-          <Sliders className="w-4 h-4" />
-          <span>Ajustes</span>
-        </button>
-      </div>
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleSelectTab(item.id)}
+                            className={`w-full flex items-start gap-3 px-3 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
+                              isItemActive
+                                ? 'bg-[#FF5500]/15 text-white border border-[#FF5500]/40'
+                                : 'text-zinc-300 hover:bg-zinc-800/80 hover:text-white border border-transparent'
+                            }`}
+                          >
+                            <div className={`mt-0.5 p-1.5 rounded-lg shrink-0 ${
+                              isItemActive ? 'bg-[#FF5500] text-white' : 'bg-zinc-900/90'
+                            }`}>
+                              <ItemIcon className={`w-4 h-4 ${isItemActive ? 'text-white' : item.iconClass}`} />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs sm:text-sm font-semibold leading-tight flex items-center justify-between gap-2">
+                                <span className="truncate">{item.label}</span>
+                                {isItemActive && <Check className="w-3.5 h-3.5 text-[#FF5500] shrink-0" />}
+                              </div>
+                              <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                                {item.desc}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+        );
+      })()}
 
       {/* Contenido Principal de las Pestañas */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
@@ -1598,6 +1601,13 @@ export default function AdminPanel() {
         {/* ============================================================== */}
         {activeTab === 'whatsapp_closer' && (
           <SalesCloserAssistantTab />
+        )}
+
+        {/* ============================================================== */}
+        {/* PESTAÑA: HISTORIAL DE ENVÍOS WHATSAPP (BAILEYS)                */}
+        {/* ============================================================== */}
+        {activeTab === 'whatsapp_history' && (
+          <WhatsAppHistoryTab />
         )}
 
       </div>
