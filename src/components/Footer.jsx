@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageCircle, Instagram, MapPin, ShieldCheck, ArrowUp, Clock, Phone, Car } from 'lucide-react';
+import { MessageCircle, Instagram, MapPin, ShieldCheck, ArrowUp, Clock, Phone, Car, Search } from 'lucide-react';
 import MontecLogo from './MontecLogo';
 import { useData } from '../context/DataContext';
 import { getStoreTargetUrl } from '../hooks/useSubdomain';
@@ -88,10 +88,11 @@ export default function Footer({ onNavigateStore }) {
                     window.dispatchEvent(new PopStateEvent('popstate'));
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className="hover:text-[#FF5500] text-[#FF5500] font-semibold transition-colors flex items-center gap-1 cursor-pointer"
+                  className="hover:text-[#FF7A33] text-[#FF7A33] font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
-                  <span>🔍 Estado de Reparación</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-[#FF5500]/20 text-[#FF5500] font-bold">EN VIVO</span>
+                  <Search className="w-3.5 h-3.5 shrink-0" />
+                  <span>Estado de Reparación</span>
+                  <span className="text-xs px-1.5 py-0.5 rounded bg-[#FF5500]/15 text-[#FF7A33] font-bold">EN VIVO</span>
                 </a>
               </li>
               <li>
@@ -126,7 +127,7 @@ export default function Footer({ onNavigateStore }) {
                   className="hover:text-[#FF5500] transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
                   <span>Tienda Online Montec</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-[#FF5500]/20 text-[#FF5500] font-bold">STORE</span>
+                  <span className="text-xs px-1.5 py-0.5 rounded bg-[#FF5500]/15 text-[#FF7A33] font-bold">STORE</span>
                 </a>
               </li>
               <li>
@@ -165,20 +166,20 @@ export default function Footer({ onNavigateStore }) {
                 title="Ver ubicación en Google Maps"
               >
                 <MapPin className="w-4 h-4 text-[#FF5500] shrink-0 mt-0.5" />
-                <span className="text-zinc-300 group-hover:text-white leading-tight transition-colors">
+                <span className="text-zinc-300 group-hover:text-white leading-relaxed transition-colors">
                   <strong className="text-white block group-hover:text-[#FF5500] transition-colors">{address}</strong>
                   {city} (Montec - Servicio Técnico Celulares)
                 </span>
               </a>
               <div className="flex items-start gap-2">
                 <Car className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                <span className="text-emerald-300 text-[11px] font-medium leading-tight">
+                <span className="text-emerald-300 text-xs font-medium leading-relaxed">
                   Estacionamiento libre y gratuito en la puerta
                 </span>
               </div>
               <div className="flex items-start gap-2">
                 <Clock className="w-4 h-4 text-[#FF5500] shrink-0 mt-0.5" />
-                <span className="text-zinc-300 text-[11px]">
+                <span className="text-zinc-300 text-xs leading-relaxed">
                   {weekdaysLabel}: {weekdaysTime}<br />
                   {saturdayLabel}: {saturdayTime}
                 </span>
@@ -200,7 +201,7 @@ export default function Footer({ onNavigateStore }) {
                     }
                     trackWhatsAppClick({ source: 'footer_cta', whatsappUrl });
                   }}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FF5500] hover:bg-[#FF6600] text-white font-bold text-xs shadow-md transition-all cursor-pointer"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#FF5500] hover:bg-[#FF6A1A] text-zinc-950 font-extrabold text-xs shadow-md transition-colors cursor-pointer"
                 >
                   <MessageCircle className="w-3.5 h-3.5 fill-current" />
                   <span>Pedir Turno por WhatsApp</span>
@@ -212,21 +213,21 @@ export default function Footer({ onNavigateStore }) {
         </div>
 
         {/* Bloque Obligatorio de Compliance para Google Ads & Descargo de Responsabilidad Legal */}
-        <div className="my-8 p-5 sm:p-6 rounded-2xl bg-zinc-950 border border-zinc-850 text-xs text-zinc-400 leading-relaxed space-y-2">
-          <p className="font-bold text-zinc-200 text-xs sm:text-sm flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#FF5500]"></span>
+        <div className="my-8 p-5 sm:p-6 rounded-2xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-400 leading-relaxed space-y-2.5">
+          <p className="font-bold text-zinc-200 text-sm flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-[#FF5500]"></span>
             <span>Aviso Legal y Descargo de Responsabilidad:</span>
           </p>
-          <p className="text-zinc-300">
+          <p className="text-zinc-300 max-w-xl leading-relaxed">
             Montec es un taller de reparación electrónica y servicio técnico independiente y multimarca ubicado en Montes Carballo 943, Mar del Plata, Argentina. No somos servicio técnico oficial ni poseemos afiliación, patrocinio, certificación ni vinculación comercial directa con Apple Inc., Samsung Electronics Co., Ltd., Motorola Mobility LLC, Xiaomi Inc., ni con ninguna de las marcas comerciales mencionadas.
           </p>
-          <p className="text-zinc-400">
+          <p className="text-zinc-400 max-w-xl leading-relaxed">
             Los nombres de marcas, marcas registradas, logotipos y modelos se citan única y exclusivamente a título informativo y descriptivo para indicar la compatibilidad técnica de nuestros servicios de reparación de hardware y repuestos ofrecidos.
           </p>
         </div>
 
         {/* Barra Inferior con Enlaces Legales Requeridos por Google Ads */}
-        <div className="pt-6 border-t border-zinc-900 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
+        <div className="pt-6 border-t border-zinc-900 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-400">
           <div>
             © {new Date().getFullYear()} <strong className="text-zinc-300">montec</strong>. Taller multimarca independiente de hardware. Montes Carballo 943, Mar del Plata, Argentina.
           </div>

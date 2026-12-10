@@ -6,6 +6,7 @@ import Laboratory from './components/Laboratory';
 import StoryTeaser from './components/StoryTeaser';
 import InstagramFeed from './components/InstagramFeed';
 import LocationContact from './components/LocationContact';
+import GoogleReviewsCarousel from './components/GoogleReviewsCarousel';
 import Footer from './components/Footer';
 import HistoryPage from './pages/HistoryPage';
 import StorePage from './pages/StorePage';
@@ -215,11 +216,24 @@ function AppContent() {
           onOpenTracker={() => setIsTrackerModalOpen(true)}
           onNavigateOrderStatus={navigateToOrderStatus}
         />
+        <InstagramFeed />
         <QuotationTool />
         <Laboratory />
         <StoryTeaser onOpenStory={navigateToHistory} />
-        <InstagramFeed />
         <LocationContact />
+        <section id="resenas" className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 bg-[#0A0A0A] border-t border-zinc-900">
+          <div className="max-w-5xl mx-auto">
+            <div className="text-center max-w-2xl mx-auto mb-8">
+              <h2 className="text-3xl sm:text-5xl font-heading font-extrabold text-white tracking-[-0.025em] leading-[1.08] mb-3">
+                Lo que dicen quienes ya <span className="text-[#FF5500]">trajeron su equipo</span>
+              </h2>
+              <p className="text-zinc-400 text-sm sm:text-base">
+                Opiniones verificadas en Google Maps de clientes de Mar del Plata.
+              </p>
+            </div>
+            <GoogleReviewsCarousel />
+          </div>
+        </section>
       </main>
 
       {/* Footer */}

@@ -50,7 +50,7 @@ export default function Laboratory() {
             <Microscope className="w-3.5 h-3.5" />
             <span>Laboratorio Propio en Mar del Plata</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-heading font-extrabold text-white tracking-tight mb-4">
+          <h2 className="text-3xl sm:text-5xl lg:text-[3.5rem] font-heading font-extrabold text-white tracking-[-0.025em] leading-[1.08] mb-4">
             Los 4 Pilares de Confianza de <span className="text-[#FF5500]">montec</span>
           </h2>
           <p className="text-zinc-400 text-base sm:text-lg">
@@ -65,18 +65,18 @@ export default function Laboratory() {
             return (
               <div
                 key={index}
-                className="bg-[#121212] border border-zinc-800/90 hover:border-[#FF5500]/50 rounded-2xl p-6 transition-all duration-300 hover:shadow-[0_0_25px_rgba(255,85,0,0.2)] hover:-translate-y-1 flex flex-col justify-between group"
+                className="bg-[#121212] border border-zinc-800/90 hover:border-[#FF5500]/50 rounded-2xl p-6 transition-all duration-200 hover:shadow-xl hover:shadow-black/60 hover:-translate-y-1 flex flex-col justify-between group"
               >
                 <div>
-                  <div className="w-12 h-12 rounded-xl bg-[#FF5500]/10 border border-[#FF5500]/30 flex items-center justify-center text-[#FF5500] mb-5 group-hover:scale-110 group-hover:bg-[#FF5500] group-hover:text-white transition-all duration-300">
-                    <Icon className="w-6 h-6" />
+                  <div className="flex items-center gap-3 mb-2">
+                    <Icon className="w-5 h-5 text-[#FF5500] shrink-0" />
+                    <h3 className="text-lg font-heading font-bold text-white leading-snug">
+                      {pilar.title}
+                    </h3>
                   </div>
-                  <div className="text-xs font-mono uppercase text-[#FF5500] font-semibold tracking-wider mb-1">
+                  <p className="text-xs font-semibold text-[#FF7A33] mb-3">
                     {pilar.subtitle}
-                  </div>
-                  <h3 className="text-xl font-heading font-bold text-white mb-3">
-                    {pilar.title}
-                  </h3>
+                  </p>
                   <p className="text-sm text-zinc-400 leading-relaxed">
                     {pilar.desc}
                   </p>
@@ -87,25 +87,25 @@ export default function Laboratory() {
         </div>
 
         {/* Banner de Instrumental y Especialidades */}
-        <div className="bg-gradient-to-r from-zinc-900 via-zinc-900/90 to-zinc-950 border border-zinc-800 rounded-2xl p-6 sm:p-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+        <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-6 sm:p-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
             
             <div className="lg:col-span-5">
-              <span className="text-xs font-bold uppercase tracking-widest text-[#FF5500]">
-                Tecnología e Instrumental
-              </span>
-              <h3 className="text-2xl font-heading font-bold text-white mt-1">
-                Reparación quirúrgica de hardware
+              <h3 className="text-2xl font-heading font-bold text-white">
+                Reparación quirúrgica con instrumental de precisión
               </h3>
+              <p className="text-sm text-zinc-400 mt-2 leading-relaxed">
+                Equipamiento propio de microelectrónica para diagnósticos exactos y soldadura controlada.
+              </p>
             </div>
 
-            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-5 lg:border-l lg:border-zinc-800 lg:pl-8">
               {tools.map((tool, idx) => (
-                <div key={idx} className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-850 flex items-start gap-2.5">
-                  <Cpu className="w-4 h-4 text-[#FF5500] shrink-0 mt-0.5" />
+                <div key={idx} className="flex items-start gap-3">
+                  <Cpu className="w-4 h-4 text-[#FF5500] shrink-0 mt-1" />
                   <div>
-                    <div className="text-xs font-bold text-zinc-200">{tool.name}</div>
-                    <div className="text-[11px] text-zinc-400">{tool.desc}</div>
+                    <div className="text-sm font-bold text-zinc-100 leading-snug">{tool.name}</div>
+                    <div className="text-xs text-zinc-400 mt-1 leading-relaxed">{tool.desc}</div>
                   </div>
                 </div>
               ))}

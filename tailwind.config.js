@@ -21,8 +21,8 @@ export default {
         }
       },
       fontFamily: {
-        sans: ['Inter', 'Montserrat', 'sans-serif'],
-        heading: ['Montserrat', 'Inter', 'sans-serif']
+        sans: ['"DM Sans"', 'Montserrat', 'system-ui', 'sans-serif'],
+        heading: ['Montserrat', '"DM Sans"', 'system-ui', 'sans-serif']
       },
       boxShadow: {
         'neon': '0 0 20px -2px rgba(255, 85, 0, 0.45)',

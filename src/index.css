@@ -21,12 +21,31 @@
 
   html {
     scroll-behavior: smooth;
-    font-family: 'Inter', 'Montserrat', sans-serif;
+    font-family: 'DM Sans', 'Montserrat', system-ui, sans-serif;
   }
 
   body {
     background-color: #0A0A0A;
     color: #F4F4F5;
+    caret-color: #FF5500;
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    background-color: #FF5500;
+    color: #09090B;
+  }
+
+  :focus-visible {
+    outline: 2px solid #FF5500;
+    outline-offset: 2px;
   }
 
   #root {
@@ -69,17 +88,17 @@
   }
 
   .glass-card-hover {
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1), transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1);
   }
   .glass-card-hover:hover {
     border-color: rgba(255, 85, 0, 0.45);
-    box-shadow: 0 0 25px -4px rgba(255, 85, 0, 0.35);
+    box-shadow: 0 14px 32px -10px rgba(0, 0, 0, 0.75);
     transform: translateY(-2px);
   }
 
   .neon-border {
     border-color: rgba(255, 85, 0, 0.4);
-    box-shadow: 0 0 15px rgba(255, 85, 0, 0.25);
+    box-shadow: 0 10px 24px -8px rgba(0, 0, 0, 0.7);
   }
 
   /* Ocultar barra de scroll en carruseles y listas desplazables */

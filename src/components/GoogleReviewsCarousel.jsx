@@ -145,7 +145,7 @@ export default function GoogleReviewsCarousel() {
 
   return (
     <div
-      className="w-full max-w-4xl mx-auto my-10 px-2 sm:px-4"
+      className="w-full max-w-4xl mx-auto px-0 sm:px-2"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
     >
@@ -183,10 +183,10 @@ export default function GoogleReviewsCarousel() {
               <div className="flex items-center gap-2">
                 <span className="text-sm font-bold text-white tracking-wide">Opiniones Reales en Google Maps</span>
                 <span className="text-xs font-mono font-bold text-amber-400 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-full">
-                  5.0 ★★★★★ (32 opiniones)
+                  5.0 ★★★★★ (43 opiniones)
                 </span>
               </div>
-              <p className="text-[11px] text-zinc-400">
+              <p className="text-xs text-zinc-400 mt-0.5">
                 Montec - Servicio Técnico Celulares • Montes Carballo 943, Mar del Plata
               </p>
             </div>
@@ -199,7 +199,7 @@ export default function GoogleReviewsCarousel() {
             onClick={() => trackClickLlamadaOMapa({ type: 'ver_opiniones_google', label: 'Ver opiniones en Google Maps', url: googleMapsReviewsUrl })}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FF5500] hover:text-[#FF7722] hover:underline self-start sm:self-auto transition-colors"
           >
-            <span>Ver todas las 32 en Google Maps</span>
+            <span>Ver todas las 43 en Google Maps</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
         </div>
@@ -216,8 +216,8 @@ export default function GoogleReviewsCarousel() {
 
             {/* Respuesta del Propietario si existe */}
             {current.ownerResponse && (
-              <div className="mb-4 pl-3 py-1.5 border-l-2 border-[#FF5500] bg-zinc-950/60 rounded-r-lg text-xs text-zinc-300 flex items-start gap-2">
-                <MessageSquare className="w-3.5 h-3.5 text-[#FF5500] shrink-0 mt-0.5" />
+              <div className="mb-4 px-3.5 py-2.5 border border-[#FF5500]/25 bg-zinc-950/75 rounded-xl text-xs text-zinc-300 flex items-start gap-2.5 leading-relaxed">
+                <MessageSquare className="w-4 h-4 text-[#FF5500] shrink-0 mt-0.5" />
                 <div>
                   <span className="font-semibold text-white">Respuesta de Montec:</span> {current.ownerResponse}
                 </div>
@@ -233,7 +233,7 @@ export default function GoogleReviewsCarousel() {
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-bold text-white">{current.name}</span>
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-400 bg-emerald-500/10 px-1.5 py-0.2 rounded border border-emerald-500/20">
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
                       <CheckCircle2 className="w-3 h-3" />
                       Google Maps
                     </span>
@@ -241,7 +241,7 @@ export default function GoogleReviewsCarousel() {
                   <div className="flex items-center gap-2 text-xs text-zinc-400 mt-0.5">
                     <span>{current.role}</span>
                     <span>•</span>
-                    <span className="text-zinc-500">{current.date}</span>
+                    <span className="text-zinc-400">{current.date}</span>
                   </div>
                 </div>
               </div>
@@ -276,7 +276,7 @@ export default function GoogleReviewsCarousel() {
 
           {/* Flechas Anterior / Siguiente */}
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="text-[11px] font-mono text-zinc-500 mr-2 hidden sm:inline">
+            <span className="text-xs font-mono text-zinc-400 mr-2 hidden sm:inline">
               {currentIndex + 1} de {REAL_GOOGLE_REVIEWS.length}
             </span>
             <button

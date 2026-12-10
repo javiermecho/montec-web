@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { MessageCircle, Menu, X, Shield, Lock, MapPin, Phone, ShoppingBag, Clock, Search } from 'lucide-react';
+import { MessageCircle, Menu, X, Shield, Lock, MapPin, Phone, ShoppingBag, Clock, Search, Star, Car } from 'lucide-react';
 import MontecLogo from './MontecLogo';
 import { useData } from '../context/DataContext';
 import { getStoreTargetUrl } from '../hooks/useSubdomain';
@@ -39,11 +39,11 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
 
   const navLinks = [
     { name: 'Inicio', href: '#inicio' },
-    { name: 'Cotizador', href: '#cotizador', badge: 'Online' },
+    { name: 'Cotizador', href: '#cotizador' },
     { name: 'Laboratorio', href: '#laboratorio' },
     { name: 'Historia', href: '/historia' },
     { name: 'Instagram', href: '#instagram' },
-    { name: 'Tienda', href: getStoreTargetUrl(), isStore: true, badge: 'STORE' },
+    { name: 'Tienda', href: getStoreTargetUrl(), isStore: true, badge: 'Tienda' },
     { name: 'Ubicación', href: '#ubicacion' },
   ];
 
@@ -54,7 +54,7 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
   return (
     <header className="fixed top-0 left-0 right-0 z-40 transition-all duration-300 px-3 sm:px-6 lg:px-8 pt-2 sm:pt-3 w-full max-w-full">
       {/* Barra superior de confianza / Top Announcement Bar */}
-      <div className="max-w-7xl mx-auto mb-1.5 px-3 sm:px-4 py-1.5 rounded-xl bg-zinc-950/95 border border-zinc-800/90 text-[10px] sm:text-[11px] text-zinc-300 flex items-center justify-between gap-2 shadow-xs backdrop-blur-md overflow-x-auto no-scrollbar">
+      <div className="max-w-7xl mx-auto mb-1.5 px-3 sm:px-4 py-1.5 rounded-xl bg-zinc-950/95 border border-zinc-800/90 text-xs text-zinc-300 flex items-center justify-between gap-2 backdrop-blur-md">
         <div className="flex items-center gap-2 sm:gap-3 flex-nowrap shrink-0">
           <a
             href="https://maps.app.goo.gl/83JQkwGBdY3tLGtd7"
@@ -63,20 +63,20 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
             onClick={() => trackClickLlamadaOMapa({ type: 'topbar_google_reviews', label: 'Top Bar Google 5.0', url: 'https://maps.app.goo.gl/83JQkwGBdY3tLGtd7' })}
             className="flex items-center gap-1.5 text-zinc-200 hover:text-white transition-colors group"
           >
-            <span className="text-amber-400">⭐</span>
+            <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0" />
             <strong className="text-white group-hover:text-amber-300 transition-colors">5.0 en Google</strong>
-            <span className="hidden sm:inline text-zinc-400 group-hover:text-zinc-200">(Montec - Servicio Técnico Celulares)</span>
+            <span className="hidden md:inline text-zinc-400 group-hover:text-zinc-200">(Montec - Servicio Técnico Celulares)</span>
           </a>
 
-          <span className="text-zinc-700">•</span>
+          <span className="hidden sm:inline text-zinc-700">•</span>
 
           <a
             href="https://maps.app.goo.gl/83JQkwGBdY3tLGtd7"
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1 text-zinc-300 hover:text-[#FF5500] transition-colors whitespace-nowrap"
+            className="hidden sm:flex items-center gap-1.5 text-zinc-300 hover:text-[#FF5500] transition-colors whitespace-nowrap"
           >
-            <span>📍</span>
+            <MapPin className="w-3.5 h-3.5 text-[#FF5500] shrink-0" />
             <span className="font-medium">Montes Carballo 943, Mar del Plata</span>
           </a>
         </div>
@@ -91,31 +91,34 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }
             }}
-            className="flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#FF5500]/15 hover:bg-[#FF5500]/25 border border-[#FF5500]/30 text-white font-medium transition-all cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FF5500]/15 hover:bg-[#FF5500]/25 border border-[#FF5500]/30 text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
             title="Consultar estado de reparación con N° de orden y DNI"
           >
-            <span className="text-[#FF5500]">🔍</span>
-            <span className="font-bold text-[#FF5500]">¿Estado de tu equipo?</span>
-            <span className="hidden sm:inline text-zinc-300">Consultá aquí</span>
+            <Search className="w-3.5 h-3.5 text-[#FF5500] shrink-0" />
+            <span className="font-bold text-[#FF7A33]">¿Estado de tu equipo?</span>
+            <span className="hidden sm:inline text-zinc-200">Consultá aquí</span>
           </button>
 
-          <span className="hidden lg:inline text-zinc-700">•</span>
-          <span className="hidden lg:inline text-emerald-400 font-medium">🚗 Estacionamiento libre en la puerta</span>
+          <span className="hidden xl:inline text-zinc-700">•</span>
+          <span className="hidden xl:inline-flex items-center gap-1.5 text-emerald-400 font-medium">
+            <Car className="w-3.5 h-3.5 shrink-0" />
+            <span>Estacionamiento libre en la puerta</span>
+          </span>
           
-          <span className="text-zinc-700 hidden sm:inline">•</span>
+          <span className="text-zinc-700 hidden lg:inline">•</span>
 
           <a
             href="https://instagram.com/montec.arg"
             target="_blank"
             rel="noopener noreferrer"
-            onClick={() => trackClickLlamadaOMapa({ type: 'topbar_instagram', label: 'Top Bar Instagram @montec.ar', url: 'https://instagram.com/montec.arg' })}
-            className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-pink-500/10 hover:bg-pink-500/20 border border-pink-500/20 text-pink-300 hover:text-white transition-all whitespace-nowrap font-medium"
+            onClick={() => trackClickLlamadaOMapa({ type: 'topbar_instagram', label: 'Top Bar Instagram @montec.arg', url: 'https://instagram.com/montec.arg' })}
+            className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white transition-colors whitespace-nowrap font-medium"
             title="Seguinos en Instagram"
           >
-            <svg className="w-3 h-3 text-pink-400 shrink-0" fill="currentColor" viewBox="0 0 24 24">
+            <svg className="w-3.5 h-3.5 text-pink-400 shrink-0" fill="currentColor" viewBox="0 0 24 24">
               <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z"/>
             </svg>
-            <span>@montec.ar</span>
+            <span>@montec.arg</span>
           </a>
         </div>
       </div>
@@ -211,14 +214,11 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
                         onNavigateStore();
                       }
                     }}
-                    className="relative px-3 py-1.5 text-sm font-bold text-white bg-gradient-to-r from-[#FF5500]/20 to-[#FF6600]/30 hover:from-[#FF5500]/35 hover:to-[#FF6600]/45 border border-[#FF5500]/40 hover:border-[#FF5500] transition-all duration-200 rounded-xl flex items-center gap-1.5 shadow-[0_0_15px_rgba(255,85,0,0.25)] cursor-pointer"
+                    className="relative px-3.5 py-1.5 text-sm font-semibold text-white bg-[#FF5500]/15 hover:bg-[#FF5500]/25 border border-[#FF5500]/40 hover:border-[#FF5500] transition-colors duration-200 rounded-xl flex items-center gap-1.5 cursor-pointer"
                     title="Visitar Tienda Online oficial Montec"
                   >
                     <ShoppingBag className="w-3.5 h-3.5 text-[#FF5500]" />
                     <span>{link.name}</span>
-                    <span className="text-[9px] px-1.5 py-0.2 rounded-full font-black bg-[#FF5500] text-white">
-                      {link.badge}
-                    </span>
                   </a>
                 );
               }
@@ -244,8 +244,8 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
           <div className="hidden sm:flex items-center space-x-2.5">
             {/* Badge de Horario */}
             <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900 border border-zinc-800 text-xs text-zinc-300">
-              <span className={`w-2 h-2 rounded-full ${isOpenNow ? 'bg-emerald-500 shadow-[0_0_8px_#10B981]' : 'bg-[#FF5500] shadow-[0_0_8px_#FF5500]'} animate-pulse`} />
-              <span className="font-medium text-[11px]">{isOpenNow ? 'Local Abierto' : 'Online 24hs'}</span>
+              <span className={`w-2 h-2 rounded-full ${isOpenNow ? 'bg-emerald-500' : 'bg-[#FF5500]'}`} />
+              <span className="font-medium text-xs">{isOpenNow ? 'Local Abierto' : 'Online 24hs'}</span>
             </div>
 
             {/* Botón WhatsApp */}
@@ -260,9 +260,9 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
                 trackWhatsAppClick({ source: 'navbar_desktop', whatsappUrl });
                 trackClickLlamadaOMapa({ type: 'whatsapp_navbar_desktop', label: 'WhatsApp Navbar Desktop', url: whatsappUrl });
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#FF5500] hover:bg-[#FF6600] rounded-xl shadow-[0_0_15px_rgba(255,85,0,0.4)] hover:shadow-[0_0_22px_rgba(255,85,0,0.65)] transition-all duration-300 transform active:scale-95"
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-zinc-950 bg-[#FF5500] hover:bg-[#FF6A1A] rounded-xl shadow-lg shadow-black/40 transition-all duration-200 active:scale-95"
             >
-              <MessageCircle className="w-4 h-4 fill-white text-transparent" />
+              <MessageCircle className="w-4 h-4 fill-zinc-950 text-transparent" />
               <span>WhatsApp</span>
             </a>
           </div>
@@ -280,7 +280,7 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
                 trackWhatsAppClick({ source: 'navbar_mobile', whatsappUrl });
                 trackClickLlamadaOMapa({ type: 'whatsapp_navbar_mobile', label: 'WhatsApp Navbar Mobile', url: whatsappUrl });
               }}
-              className="p-2 text-white bg-[#FF5500] rounded-lg shadow-sm"
+              className="p-2 text-zinc-950 bg-[#FF5500] hover:bg-[#FF6A1A] rounded-lg shadow-sm"
               aria-label="Contactar por WhatsApp"
             >
               <MessageCircle className="w-4 h-4 fill-current" />

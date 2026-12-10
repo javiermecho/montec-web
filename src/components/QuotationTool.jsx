@@ -313,51 +313,31 @@ export default function QuotationTool() {
             <div className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-[2px] bg-gradient-to-r from-transparent via-[#FF5500] to-transparent opacity-80" />
 
             <div className="flex flex-col lg:flex-row items-center justify-between gap-8">
-              <div className="space-y-4 text-center lg:text-left max-w-2xl">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FF5500]/15 border border-[#FF5500]/30 text-[#FF5500] text-xs font-bold uppercase tracking-wider">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Presupuesto Inmediato Online</span>
-                </div>
-                <h2 className="text-2xl sm:text-4xl font-heading font-extrabold text-white tracking-tight">
-                  Cotizá tu Reparación en <span className="text-[#FF5500]">3 simples pasos</span>
+              <div className="space-y-3 text-center lg:text-left max-w-2xl">
+                <h2 className="text-3xl sm:text-4xl lg:text-5xl font-heading font-extrabold text-white tracking-[-0.025em] leading-[1.08]">
+                  Calculá el valor <span className="text-[#FF5500]">antes de venir</span>
                 </h2>
-                <p className="text-zinc-400 text-sm sm:text-base leading-relaxed">
-                  Seleccioná tu equipo (<strong className="text-zinc-200">iPhone</strong>, <strong className="text-zinc-200">Android</strong> o <strong className="text-zinc-200">Notebook</strong>) y conocé al instante el valor estimado de mano de obra y repuesto con instrumental de precisión y garantía escrita.
+                <p className="text-zinc-300 text-sm sm:text-base leading-relaxed">
+                  Elegí tu modelo (<strong className="text-white">iPhone</strong>, <strong className="text-white">Android</strong> o <strong className="text-white">Notebook</strong>) y la falla para conocer un presupuesto orientativo de repuesto y mano de obra al instante.
                 </p>
-
-                {/* Badges de Beneficios */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
-                  <div className="flex items-center gap-1.5 text-xs text-zinc-300 bg-zinc-900/80 px-2.5 py-1.5 rounded-lg border border-zinc-800/80">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>30 días escrita</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs text-zinc-300 bg-zinc-900/80 px-2.5 py-1.5 rounded-lg border border-zinc-800/80">
-                    <Clock className="w-4 h-4 text-[#FF5500] shrink-0" />
-                    <span>En el día (2 a 3 hs)</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs text-zinc-300 bg-zinc-900/80 px-2.5 py-1.5 rounded-lg border border-zinc-800/80">
-                    <Smartphone className="w-4 h-4 text-blue-400 shrink-0" />
-                    <span>+600 Modelos</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs text-zinc-300 bg-zinc-900/80 px-2.5 py-1.5 rounded-lg border border-zinc-800/80">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Repuestos Premium</span>
-                  </div>
-                </div>
+                <p className="text-xs text-zinc-400">
+                  +600 modelos cargados • Valores orientativos actualizados sin compromiso
+                </p>
               </div>
 
               {/* Botón Principal para Abrir el Modal */}
               <div className="w-full lg:w-auto flex flex-col items-center sm:items-stretch gap-2.5 shrink-0">
                 <button
                   onClick={() => setIsQuoteModalOpen(true)}
-                  className="w-full sm:w-auto px-8 py-5 rounded-2xl font-heading font-black text-base sm:text-lg text-white bg-gradient-to-r from-[#FF5500] to-[#FF6600] hover:from-[#FF6600] hover:to-[#FF7700] shadow-[0_0_30px_rgba(255,85,0,0.5)] hover:shadow-[0_0_40px_rgba(255,85,0,0.7)] transition-all duration-300 transform hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-3 cursor-pointer"
+                  className="w-full sm:w-auto px-8 py-5 rounded-2xl font-heading font-extrabold text-base sm:text-lg text-zinc-950 bg-[#FF5500] hover:bg-[#FF6A1A] shadow-xl shadow-black/50 transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-3 cursor-pointer"
                 >
                   <Calculator className="w-6 h-6" />
                   <span>Abrir Cotizador Online</span>
-                  <ArrowRight className="w-5 h-5 text-white/80" />
+                  <ArrowRight className="w-5 h-5 text-zinc-950/80" />
                 </button>
-                <span className="text-center text-[11px] text-zinc-500">
-                  ⚡ Presupuesto estimado en el acto
+                <span className="inline-flex items-center justify-center gap-1.5 text-center text-xs text-zinc-400">
+                  <Zap className="w-3.5 h-3.5 text-[#FF5500]" />
+                  <span>Presupuesto estimado en el acto</span>
                 </span>
               </div>
             </div>

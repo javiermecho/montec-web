@@ -15,52 +15,52 @@ import { trackClickLlamadaOMapa } from '../services/analytics';
 
 const INSTAGRAM_POSTS = [
   {
-    id: 'Dd9QCzUkcLR',
-    type: 'carousel',
+    id: 'Df4uVk8Eepc',
+    type: 'image',
     typeLabel: 'Última Publicación',
-    url: 'https://www.instagram.com/montec.arg/p/Dd9QCzUkcLR/',
+    url: 'https://www.instagram.com/montec.arg/p/Df4uVk8Eepc/',
     image: '/instagram/post1.jpg',
-    title: 'Reparaciones y reemplazo de pantallas en el día',
-    subtitle: 'Trabajos de microelectrónica y módulos originales en nuestro taller',
-    date: '1 de Octubre, 2026',
-    likesCount: '48',
-    commentsCount: '6'
+    title: 'Cambio de módulo y pantalla en el día',
+    subtitle: 'Presupuesto sin cargo antes de tocar nada, repuestos de calidad y 30 días de garantía.',
+    date: '18 de Noviembre, 2026',
+    likesCount: '2',
+    commentsCount: '0'
   },
   {
-    id: 'Dd6gZFjRAy0',
+    id: 'DfaOJ9duSnk',
     type: 'reel',
     typeLabel: 'Reel / Video',
-    url: 'https://www.instagram.com/montec.arg/reel/Dd6gZFjRAy0/',
+    url: 'https://www.instagram.com/montec.arg/reel/DfaOJ9duSnk/',
     image: '/instagram/post2.jpg',
-    title: 'Baterías, diagnóstico y calibración de carga',
-    subtitle: 'Proceso de prueba y reemplazo seguro en banco de trabajo',
-    date: '30 de Septiembre, 2026',
-    likesCount: '84',
-    commentsCount: '12'
+    title: 'Servicio técnico especializado en Celulares y PC',
+    subtitle: 'Microelectrónica, cambios de módulo en el día, baterías y cargadores rápidos en Constitución.',
+    date: '6 de Noviembre, 2026',
+    likesCount: '6',
+    commentsCount: '1'
   },
   {
-    id: 'DdrhT42m0uA',
+    id: 'DfCyt6REavw',
     type: 'image',
     typeLabel: 'En Laboratorio',
-    url: 'https://www.instagram.com/montec.arg/p/DdrhT42m0uA/',
+    url: 'https://www.instagram.com/montec.arg/p/DfCyt6REavw/',
     image: '/instagram/post3.jpg',
-    title: 'Solución a fallas de encendido y display',
-    subtitle: 'Diagnóstico honesto y presupuesto previo sin sorpresas',
-    date: '24 de Septiembre, 2026',
-    likesCount: '62',
-    commentsCount: '9'
+    title: 'Cambio de tapa trasera con terminación de fábrica',
+    subtitle: 'Dejamos tu equipo sellado e impecable para evitar ingreso de polvo y humedad.',
+    date: '28 de Octubre, 2026',
+    likesCount: '1',
+    commentsCount: '0'
   },
   {
-    id: 'DdhvQkLRRMU',
-    type: 'image',
-    typeLabel: 'Guía de Servicios',
-    url: 'https://www.instagram.com/montec.arg/p/DdhvQkLRRMU/',
+    id: 'De9fQexuWCp',
+    type: 'reel',
+    typeLabel: 'Reel / Venta',
+    url: 'https://www.instagram.com/montec.arg/reel/De9fQexuWCp/',
     image: '/instagram/post4.jpg',
-    title: 'Servicio integral: iPhone, Android, Mac y PC',
-    subtitle: 'Montes Carballo 943 • Mar del Plata (Zona Constitución)',
-    date: '20 de Septiembre, 2026',
-    likesCount: '95',
-    commentsCount: '15'
+    title: 'Vos también podés tener tu iPad nuevo',
+    subtitle: 'Equipos y asesoramiento directo en nuestro local de Mar del Plata. Escribinos.',
+    date: '26 de Octubre, 2026',
+    likesCount: '9',
+    commentsCount: '0'
   }
 ];
 
@@ -77,19 +77,14 @@ export default function InstagramFeed() {
       <div className="max-w-6xl mx-auto relative z-10">
 
         {/* Encabezado Principal */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gradient-to-r from-purple-500/15 via-pink-500/15 to-orange-500/15 border border-pink-500/30 text-pink-400 text-xs font-bold uppercase tracking-wider mb-4 shadow-sm">
-              <Instagram className="w-3.5 h-3.5" />
-              <span>Comunidad y Trabajos en Vivo</span>
-            </div>
-            
-            <h2 className="text-3xl sm:text-5xl font-heading font-extrabold text-white tracking-tight mb-3">
-              Seguinos en <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#833AB4] via-[#FD1D1D] to-[#FCB045]">Instagram</span>
+            <h2 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-heading font-extrabold text-white tracking-[-0.025em] leading-[1.08] mb-3">
+              Trabajos reales en nuestro <span className="text-[#FF5500]">taller</span>
             </h2>
             
-            <p className="text-zinc-400 text-sm sm:text-base max-w-xl">
-              Mirá las últimas reparaciones reales, procesos de laboratorio y novedades directamente desde nuestra cuenta oficial.
+            <p className="text-zinc-400 text-sm sm:text-base max-w-xl leading-relaxed">
+              Mirá reparaciones reales del día a día en nuestra mesa de trabajo: pantallas, baterías y placas sin filtros.
             </p>
           </div>
 
@@ -116,11 +111,11 @@ export default function InstagramFeed() {
             <div className="pr-2">
               <div className="flex items-center gap-1.5">
                 <span className="text-sm font-bold text-white">@montec.arg</span>
-                <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.2 rounded border border-emerald-500/20">
+                <span className="text-xs font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
                   Oficial
                 </span>
               </div>
-              <p className="text-[11px] text-zinc-400">Servicio Técnico • Mar del Plata</p>
+              <p className="text-xs text-zinc-400 mt-0.5">MONTEC | Servicio Técnico MDP • 15 publicaciones</p>
             </div>
 
             <a
@@ -128,7 +123,7 @@ export default function InstagramFeed() {
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => trackClickLlamadaOMapa({ type: 'instagram_follow_header', label: 'Seguir en Instagram', url: instagramProfileUrl })}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#FD1D1D] to-[#FCB045] hover:opacity-90 text-white font-bold text-xs shadow-md transition-all shrink-0 cursor-pointer active:scale-95"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs shadow-md transition-colors shrink-0 cursor-pointer active:scale-95"
             >
               <span>Seguir</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -164,7 +159,7 @@ export default function InstagramFeed() {
                   <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/20 to-transparent opacity-60 group-hover:opacity-80 transition-opacity" />
 
                   {/* Badge de tipo de contenido en la esquina superior derecha */}
-                  <div className="absolute top-3 right-3 z-10 flex items-center gap-1 px-2 py-1 rounded-lg bg-black/60 backdrop-blur-md border border-white/10 text-[11px] font-medium text-white shadow-md">
+                  <div className="absolute top-3 right-3 z-10 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/75 backdrop-blur-md border border-white/10 text-xs font-medium text-white shadow-md">
                     {isReel ? (
                       <>
                         <Play className="w-3 h-3 fill-current text-pink-400" />
@@ -184,7 +179,7 @@ export default function InstagramFeed() {
                   </div>
 
                   {/* Badge de Fecha / Novedad en la esquina superior izquierda */}
-                  <div className="absolute top-3 left-3 z-10 px-2 py-0.5 rounded-md bg-zinc-900/80 backdrop-blur-md border border-zinc-700/80 text-[10px] font-semibold text-zinc-300">
+                  <div className="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-md bg-zinc-950/85 backdrop-blur-md border border-zinc-700/80 text-xs font-semibold text-zinc-200">
                     {post.typeLabel}
                   </div>
 
@@ -209,7 +204,7 @@ export default function InstagramFeed() {
                   </div>
 
                   {/* Footer del card con fecha e interacciones */}
-                  <div className="mt-3 pt-3 border-t border-zinc-800/80 flex items-center justify-between text-[11px] text-zinc-500">
+                  <div className="mt-3 pt-3 border-t border-zinc-800/80 flex items-center justify-between text-xs text-zinc-400">
                     <span className="font-mono">{post.date}</span>
                     <div className="flex items-center gap-2.5 text-zinc-400">
                       <span className="flex items-center gap-1 group-hover:text-pink-400 transition-colors">
@@ -226,33 +221,6 @@ export default function InstagramFeed() {
               </a>
             );
           })}
-        </div>
-
-        {/* Banner Inferior de Llamado a la Acción (CTA) */}
-        <div className="mt-10 p-5 rounded-2xl bg-gradient-to-r from-zinc-900/90 via-zinc-900/60 to-zinc-900/90 border border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left shadow-lg">
-          <div className="flex items-center gap-3">
-            <div className="p-3 rounded-xl bg-pink-500/10 border border-pink-500/20 text-pink-400 shrink-0">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-sm font-bold text-white">¿Querés ver el paso a paso de una reparación?</h4>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Subimos videos semanales de microelectrónica, cambios de módulo y consejos para prolongar la vida útil de tu equipo.
-              </p>
-            </div>
-          </div>
-
-          <a
-            href={instagramProfileUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => trackClickLlamadaOMapa({ type: 'instagram_cta_bottom', label: 'Abrir perfil @montec.arg', url: instagramProfileUrl })}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-xs border border-zinc-700 hover:border-pink-500/50 shadow-sm transition-all whitespace-nowrap cursor-pointer"
-          >
-            <Instagram className="w-4 h-4 text-pink-400" />
-            <span>Explorar @montec.arg</span>
-            <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
-          </a>
         </div>
 
       </div>

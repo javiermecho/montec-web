@@ -740,34 +740,14 @@ export default function DiagnosticChatbot() {
       {/* 1. Burbuja Flotante en la esquina inferior derecha */}
       <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40 flex flex-col items-end pointer-events-auto max-w-[calc(100vw-32px)]">
         
-        {/* Tooltip de Bienvenida (visible cuando está cerrado y hay notificación) */}
-        {!isOpen && hasUnreadNotification && (
-          <div 
-            onClick={() => setIsOpen(true)}
-            className="mb-3 mr-1 bg-[#18181B] border border-[#FF5500]/50 text-white text-xs px-3.5 py-2.5 rounded-2xl shadow-[0_10px_25px_rgba(0,0,0,0.8)] flex items-center gap-2.5 cursor-pointer w-auto max-w-[calc(100vw-48px)] sm:max-w-[280px] animate-bounce-subtle group hover:border-[#FF5500]"
-          >
-            <div className="w-2 h-2 rounded-full bg-[#FF5500] animate-ping shrink-0" />
-            <span className="font-medium text-[11px] leading-tight text-zinc-200">
-              ¿Tu equipo tiene una falla? <strong className="text-[#FF5500]">Diagnóstico Técnico Express</strong> en el acto.
-            </span>
-            <X 
-              className="w-3.5 h-3.5 text-zinc-500 hover:text-white shrink-0 ml-1" 
-              onClick={(e) => {
-                e.stopPropagation();
-                setHasUnreadNotification(false);
-              }}
-            />
-          </div>
-        )}
-
         {/* Botón Principal Flotante */}
         <button
           onClick={() => setIsOpen(!isOpen)}
           aria-label="Abrir asistente técnico de diagnóstico"
-          className={`relative p-3.5 sm:p-4 rounded-full shadow-2xl transition-all duration-300 transform hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer border ${
+          className={`relative p-3.5 sm:p-4 rounded-full shadow-xl shadow-black/60 transition-all duration-200 hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer border ${
             isOpen 
               ? 'bg-zinc-900 border-zinc-700 text-white' 
-              : 'bg-gradient-to-tr from-[#E64D00] to-[#FF5500] border-[#FF7700]/60 text-white shadow-[0_0_30px_rgba(255,85,0,0.5)]'
+              : 'bg-[#FF5500] hover:bg-[#FF6A1A] border-[#FF7A33]/60 text-zinc-950'
           }`}
         >
           {isOpen ? (
@@ -775,10 +755,9 @@ export default function DiagnosticChatbot() {
           ) : (
             <>
               <Bot className="w-6 h-6" />
-              {/* Badge Pulsante Online */}
-              <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-500 border-2 border-black"></span>
+              {/* Indicador Online */}
+              <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5">
+                <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-500 border-2 border-zinc-950"></span>
               </span>
             </>
           )}
