@@ -37,7 +37,8 @@ import {
   BrainCircuit,
   MousePointerClick,
   ChevronDown,
-  History
+  History,
+  QrCode
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
@@ -59,6 +60,7 @@ import LocalSettingsTab from './taller/LocalSettingsTab';
 import WhatsAppTemplatesTab from './admin/WhatsAppTemplatesTab';
 import SalesCloserAssistantTab from './taller/SalesCloserAssistantTab';
 import WhatsAppHistoryTab from './taller/WhatsAppHistoryTab';
+import WhatsAppLinkCard from './taller/WhatsAppLinkCard';
 import RepairOrderReceiver from './taller/RepairOrderReceiver';
 import UnifiedDeliveryModal from './taller/UnifiedDeliveryModal';
 import ErrorBoundary from './common/ErrorBoundary';
@@ -490,7 +492,8 @@ export default function AdminPanel() {
             icon: MessageSquare,
             iconClass: 'text-emerald-400',
             items: [
-              { id: 'whatsapp_templates', label: 'WhatsApp & Plantillas', desc: 'Conexión QR y mensajes automáticos', icon: MessageSquare, iconClass: 'text-emerald-400' },
+              { id: 'whatsapp_connection', label: 'Conexión WhatsApp (QR)', desc: 'Vincular cuenta, estado y código QR', icon: QrCode, iconClass: 'text-emerald-400' },
+              { id: 'whatsapp_templates', label: 'Plantillas de Mensajes', desc: 'Textos automáticos de avisos del taller', icon: MessageSquare, iconClass: 'text-emerald-400' },
               { id: 'whatsapp_closer', label: 'Cierre WhatsApp', desc: 'Asistente de ventas y seguimiento', icon: Zap, iconClass: 'text-amber-400' },
               { id: 'whatsapp_history', label: 'Historial de Envíos', desc: 'Mensajes enviados y estado de entrega', icon: History, iconClass: 'text-sky-400' }
             ]
@@ -1587,6 +1590,15 @@ export default function AdminPanel() {
         {/* ============================================================== */}
         {activeTab === 'local_settings' && (
           <LocalSettingsTab />
+        )}
+
+        {/* ============================================================== */}
+        {/* PESTAÑA: CONEXIÓN WHATSAPP DIRECTO (QR / BAILEYS)              */}
+        {/* ============================================================== */}
+        {activeTab === 'whatsapp_connection' && (
+          <div className="max-w-3xl mx-auto">
+            <WhatsAppLinkCard isLight={isLight} />
+          </div>
         )}
 
         {/* ============================================================== */}
