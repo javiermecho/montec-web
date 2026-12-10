@@ -22,7 +22,12 @@ import {
 } from '../../services/partsSearchService';
 import { parsePartDetails } from '../admin/PartsSearchTab';
 
-export default function PartCostFinderModal({
+export default function PartCostFinderModal(props) {
+  if (!props.isOpen) return null;
+  return <PartCostFinderModalContent {...props} />;
+}
+
+function PartCostFinderModalContent({
   isOpen,
   onClose,
   modelName = '',
@@ -33,7 +38,6 @@ export default function PartCostFinderModal({
   onSelectCost,
   orderNumber = ''
 }) {
-  if (!isOpen) return null;
 
   // Detectar término inicial sugerido (ej: "iPhone 13 modulo", "Moto G22 pantalla")
   const initialSearch = useMemo(() => {

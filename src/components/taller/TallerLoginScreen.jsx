@@ -27,20 +27,29 @@ export default function TallerLoginScreen({ onCancel }) {
   const [pinInput, setPinInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [showPin, setShowPin] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMsg('');
+    setIsSubmitting(true);
 
-    const res = await login(pinInput, selectedRole);
-    if (!res.success) {
-      setErrorMsg(res.error || 'Credenciales incorrectas');
-    } else {
-      // Si ingresa con rol Administrador (Dueño), abrir directamente el panel de administración
-      if (selectedRole === 'admin' || res.user?.role === 'admin') {
-        if (typeof setIsAdminAuthenticated === 'function') setIsAdminAuthenticated(true);
-        if (typeof setIsAdminOpen === 'function') setIsAdminOpen(true);
+    try {
+      const res = await login(pinInput, selectedRole);
+      if (!res.success) {
+        setErrorMsg(res.error || 'Credenciales incorrectas');
+      } else {
+        // Si ingresa con rol Administrador (Dueño), abrir directamente el panel de administración
+        if (selectedRole === 'admin' || res.user?.role === 'admin') {
+          if (typeof setIsAdminAuthenticated === 'function') setIsAdminAuthenticated(true);
+          if (typeof setIsAdminOpen === 'function') setIsAdminOpen(true);
+        }
       }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Error al conectar con el servidor');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -159,10 +168,11 @@ export default function TallerLoginScreen({ onCancel }) {
 
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-[#FF5500] hover:bg-[#FF6600] text-white font-heading font-bold text-sm shadow-[0_0_20px_rgba(255,85,0,0.4)] hover:shadow-[0_0_28px_rgba(255,85,0,0.6)] transition-all flex items-center justify-center gap-2 cursor-pointer"
+              disabled={isSubmitting}
+              className="w-full py-3 rounded-xl bg-[#FF5500] hover:bg-[#FF6600] disabled:opacity-60 disabled:cursor-wait text-white font-heading font-bold text-sm shadow-[0_0_20px_rgba(255,85,0,0.4)] hover:shadow-[0_0_28px_rgba(255,85,0,0.6)] transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>Ingresar al Sistema</span>
-              <ArrowRight className="w-4 h-4" />
+              <span>{isSubmitting ? 'Verificando acceso...' : 'Ingresar al Sistema'}</span>
+              {!isSubmitting && <ArrowRight className="w-4 h-4" />}
             </button>
           </form>
 

@@ -16,7 +16,7 @@ const getApiBaseUrl = () => {
   return url;
 };
 
-const REQUEST_TIMEOUT_MS = 6000;
+const REQUEST_TIMEOUT_MS = 15000;
 const AUTH_TOKEN_KEY = 'montec_auth_token_v1';
 
 export function getAuthToken() {
@@ -77,7 +77,8 @@ async function request(endpoint, options = {}) {
     const data = await response.json().catch(() => null);
 
     if (!response.ok) {
-      if (response.status === 401 && !endpoint.startsWith('/auth/')) {
+      const isExternalIntegrationEndpoint = /^\/(google|analytics|seo|search-console|afip|whatsapp)/i.test(endpoint);
+      if (response.status === 401 && !endpoint.startsWith('/auth/') && !isExternalIntegrationEndpoint) {
         clearAuthToken();
       }
       const errorMessage = data?.error || data?.message || `Error del servidor (${response.status})`;
@@ -587,15 +588,15 @@ export async function loginApi(credential, role = 'auto') {
 }
 
 export async function verifySessionApi() {
-  if (!getAuthToken()) return { success: false };
+  if (!getAuthToken()) return { success: false, status: 401 };
   const res = await request('/auth/me', { method: 'GET' });
   if (res.success && res.data?.user) {
-    return { success: true, user: res.data.user };
+    return { success: true, user: res.data.user, status: 200 };
   }
   if (res.status === 401) {
     clearAuthToken();
   }
-  return { success: false, isOffline: res.isOffline };
+  return { success: false, status: res.status || 0, isOffline: res.isOffline };
 }
 
 export async function verifyAdminApi(credential) {

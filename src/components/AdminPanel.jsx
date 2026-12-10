@@ -171,6 +171,9 @@ export default function AdminPanel() {
     features: ''
   });
 
+  // Exportar respaldo en la nube y archivo JSON (declarado antes de retornos condicionales)
+  const [isBackingUp, setIsBackingUp] = useState(false);
+
   // Mostrar alerta toast temporal
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -259,11 +262,12 @@ export default function AdminPanel() {
   }
 
   // 2. Panel Administrador Principal
-  const filteredModelsList = models.filter(m => {
-    const matchType = modelTypeFilter === 'all' || m.type === modelTypeFilter;
+  const filteredModelsList = (models || []).filter(m => {
+    const matchType = modelTypeFilter === 'all' || m?.type === modelTypeFilter;
+    const searchLower = modelSearch.toLowerCase();
     const matchSearch = modelSearch.trim() === '' ||
-      m.model.toLowerCase().includes(modelSearch.toLowerCase()) ||
-      m.brand.toLowerCase().includes(modelSearch.toLowerCase());
+      String(m?.model || '').toLowerCase().includes(searchLower) ||
+      String(m?.brand || '').toLowerCase().includes(searchLower);
     return matchType && matchSearch;
   });
 
@@ -302,9 +306,6 @@ export default function AdminPanel() {
     setEditingAccessory(null);
     setAccFormData({ category: 'Cargadores', name: '', compatible: '', price: 15000, badge: 'Disponible', features: '' });
   };
-
-  // Exportar respaldo en la nube y archivo JSON
-  const [isBackingUp, setIsBackingUp] = useState(false);
 
   const handleExportData = async () => {
     setIsBackingUp(true);

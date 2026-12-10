@@ -85,8 +85,15 @@ export function AuthProvider({ children }) {
       const res = await api.verifySessionApi();
       if (!mounted) return;
       if (res.success && res.user) {
-        saveSession({ ...res.user, loginAt: currentUser?.loginAt || new Date().toISOString() });
-      } else if (!res.isOffline) {
+        let prevLoginAt = null;
+        try {
+          const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.AUTH_SESSION) || 'null');
+          prevLoginAt = saved?.loginAt || null;
+        } catch {}
+        saveSession({ ...res.user, loginAt: prevLoginAt || new Date().toISOString() });
+      } else if (res.status === 401) {
+        // Solo cerrar sesión si el servidor rechazó explícitamente el token (401),
+        // nunca por caídas temporales, 502/503 o timeouts de Railway.
         saveSession(null);
       }
     };
@@ -102,7 +109,7 @@ export function AuthProvider({ children }) {
       mounted = false;
       window.removeEventListener('montec-auth-changed', handleAuthChanged);
     };
-  }, []);
+  }, [saveSession]);
 
   /**
    * Inicia sesión autenticando contra el backend (/api/auth/login).

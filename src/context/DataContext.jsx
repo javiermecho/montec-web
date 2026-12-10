@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { MODELS_DATABASE, ISSUE_TYPES, MINIMUM_REPAIR_PRICES, getMinimumRepairPrice, getRepairTimeInfo } from '../data/repairData';
 import { ACCESSORIES_DATABASE } from '../data/accessoriesData';
 import { fetchDolarBlueRate, DEFAULT_FALLBACK_RATE } from '../services/dolarService';
@@ -358,8 +358,11 @@ export function DataProvider({ children }) {
   // 6.1 Monitoreo de Conexión con Railway / PostgreSQL
   const [serverStatus, setServerStatus] = useState('checking'); // 'checking' | 'online' | 'offline'
   const [serverHealth, setServerHealth] = useState(null);
+  const isSyncingRef = useRef(false);
 
   const syncWithServer = async (silent = false) => {
+    if (isSyncingRef.current) return false;
+    isSyncingRef.current = true;
     try {
       if (!silent) setServerStatus('checking');
       const health = await api.checkServerHealth();
@@ -673,6 +676,8 @@ export function DataProvider({ children }) {
       setServerStatus('offline');
       setServerHealth(null);
       return false;
+    } finally {
+      isSyncingRef.current = false;
     }
   };
 

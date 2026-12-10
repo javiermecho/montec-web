@@ -5,6 +5,11 @@ SetEnvIfNoCase Request_URI "^/(taller|estado|seguimiento|reparacion|presupuesto|
 <IfModule mod_headers.c>
   Header always set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet" env=IS_TALLER_HOST
   Header always set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet" env=IS_PRIVATE_ROUTE
+  <FilesMatch "^(index\.html|sw\.js)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+  </FilesMatch>
 </IfModule>
 
 <IfModule mod_rewrite.c>
@@ -24,8 +29,9 @@ SetEnvIfNoCase Request_URI "^/(taller|estado|seguimiento|reparacion|presupuesto|
   RewriteCond %{HTTP_HOST} ^taller\.montec\.ar$ [NC]
   RewriteRule ^sitemap\.xml$ - [G,L]
 
-  # 3. SPA Routing estándar (Redirigir rutas virtuales a index.html preservando archivos reales)
+  # 3. SPA Routing estándar (Redirigir rutas virtuales a index.html preservando archivos reales y devolviendo 404 en /assets/ faltantes)
   RewriteRule ^index\.html$ - [L]
+  RewriteCond %{REQUEST_URI} !^/assets/
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteCond %{REQUEST_FILENAME} !-l

@@ -1,9 +1,8 @@
 // Service Worker para montec Taller PWA
-const CACHE_NAME = 'montec-taller-pwa-v4';
+const CACHE_NAME = 'montec-taller-pwa-v5';
 
-// Recursos críticos a precachear
+// Recursos estáticos (nunca precachear index.html ni chunks JS/CSS con hash)
 const PRECACHE_ASSETS = [
-  '/',
   '/manifest.webmanifest',
   '/favicon.svg',
   '/logo-mon.png',
@@ -36,22 +35,42 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const request = event.request;
 
-  // Solo interceptar peticiones GET del mismo origen o estáticos
+  // Solo interceptar peticiones GET
   if (request.method !== 'GET') {
     return;
   }
 
-  // Ignorar peticiones directas a APIs o Supabase
   const url = new URL(request.url);
-  if (url.pathname.startsWith('/api') || url.hostname.includes('supabase.co')) {
+
+  // Ignorar otros orígenes, APIs, Supabase y chunks con hash de Vite (/assets/)
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api') ||
+    url.pathname.startsWith('/assets/') ||
+    url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('.css') ||
+    url.hostname.includes('supabase.co')
+  ) {
     return;
   }
 
-  // Estrategia: Network First con fallback a Cache
+  // Navegaciones HTML: siempre red fresca sin cachear index.html viejo
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request, { cache: 'no-store' }).catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Solo cachear estáticos livianos (íconos, manifest, imágenes)
+  const isCacheableStatic = /\.(png|jpg|jpeg|svg|webp|ico|webmanifest)$/i.test(url.pathname);
+  if (!isCacheableStatic) {
+    return;
+  }
+
   event.respondWith(
     fetch(request)
       .then((networkResponse) => {
-        // Guardar copia fresca en caché si la respuesta es válida
         if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
           const responseToCache = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => {
@@ -60,16 +79,6 @@ self.addEventListener('fetch', (event) => {
         }
         return networkResponse;
       })
-      .catch(() => {
-        // Fallback a caché offline si la red falla
-        return caches.match(request).then((cachedResponse) => {
-          if (cachedResponse) {
-            return cachedResponse;
-          }
-          if (request.mode === 'navigate') {
-            return caches.match('/');
-          }
-        });
-      })
+      .catch(() => caches.match(request))
   );
 });

@@ -17,6 +17,7 @@ import DiagnosticChatbot from './components/DiagnosticChatbot';
 import RepairOrderReceiver from './components/taller/RepairOrderReceiver';
 import OperatorCockpit from './components/taller/OperatorCockpit';
 import TallerLoginScreen from './components/taller/TallerLoginScreen';
+import ErrorBoundary from './components/common/ErrorBoundary';
 import { DataProvider, useData } from './context/DataContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { useSubdomain } from './hooks/useSubdomain';
@@ -165,13 +166,19 @@ function AppContent() {
 
     // Si está abierto el panel de administrador, mostrar la interfaz integral de administración
     if (isAdminOpen) {
-      return <AdminPanel />;
+      return (
+        <ErrorBoundary>
+          <AdminPanel />
+        </ErrorBoundary>
+      );
     }
 
     // Por defecto en taller, mostrar el Cockpit de Mostrador
     return (
       <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#08080A] text-white">
-        <OperatorCockpit />
+        <ErrorBoundary>
+          <OperatorCockpit />
+        </ErrorBoundary>
       </div>
     );
   }
@@ -231,14 +238,20 @@ function AppContent() {
       {/* Módulo Privado de Taller / Cockpit de Mostrador */}
       {isTallerOpen && (
         isAuthenticated ? (
-          <OperatorCockpit onClose={() => setIsTallerOpen(false)} />
+          <ErrorBoundary>
+            <OperatorCockpit onClose={() => setIsTallerOpen(false)} />
+          </ErrorBoundary>
         ) : (
           <TallerLoginScreen onCancel={() => setIsTallerOpen(false)} />
         )
       )}
 
       {/* Panel Administrador (Modal overlay cuando se activa) */}
-      {isAdminOpen && <AdminPanel />}
+      {isAdminOpen && (
+        <ErrorBoundary>
+          <AdminPanel />
+        </ErrorBoundary>
+      )}
 
       {/* Receptor de Órdenes en caso de llamada directa */}
       <RepairOrderReceiver />

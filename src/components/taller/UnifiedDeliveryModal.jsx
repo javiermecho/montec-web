@@ -62,10 +62,13 @@ function Toast({ message, type = 'info', onClose }) {
   );
 }
 
-export default function UnifiedDeliveryModal({ order, isOpen, onClose, onDelivered }) {
-  const { inventory, recordUnifiedDelivery, businessConfig, updateOrderPartCost, markOrderAsInvoiced } = useData();
+export default function UnifiedDeliveryModal(props) {
+  if (!props.isOpen || !props.order) return null;
+  return <UnifiedDeliveryModalContent key={props.order.id || props.order.orderNumber || 'delivery'} {...props} />;
+}
 
-  if (!isOpen || !order) return null;
+function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
+  const { inventory, recordUnifiedDelivery, businessConfig, updateOrderPartCost, markOrderAsInvoiced } = useData();
 
   // ─── ESTADOS LOCALES & METADATA CONTABLE ───────────────────────
   const repairBudgetTotal = Number(
