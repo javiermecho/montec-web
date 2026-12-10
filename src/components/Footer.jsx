@@ -99,6 +99,9 @@ export default function Footer({ onNavigateStore }) {
                 <a href="#laboratorio" className="hover:text-white transition-colors">Laboratorio Propio</a>
               </li>
               <li>
+                <a href="#dudas" className="hover:text-white transition-colors">Dudas: Baterías iPhone</a>
+              </li>
+              <li>
                 <a 
                   href="/historia" 
                   onClick={(e) => {

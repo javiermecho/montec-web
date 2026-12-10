@@ -41,8 +41,8 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
     { name: 'Inicio', href: '#inicio' },
     { name: 'Cotizador', href: '#cotizador' },
     { name: 'Laboratorio', href: '#laboratorio' },
+    { name: 'Dudas', href: '#dudas' },
     { name: 'Historia', href: '/historia' },
-    { name: 'Instagram', href: '#instagram' },
     { name: 'Tienda', href: getStoreTargetUrl(), isStore: true, badge: 'Tienda' },
     { name: 'Ubicación', href: '#ubicacion' },
   ];

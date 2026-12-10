@@ -3,6 +3,7 @@ import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import QuotationTool from './components/QuotationTool';
 import Laboratory from './components/Laboratory';
+import TechnicalFAQ from './components/TechnicalFAQ';
 import StoryTeaser from './components/StoryTeaser';
 import InstagramFeed from './components/InstagramFeed';
 import LocationContact from './components/LocationContact';
@@ -219,6 +220,7 @@ function AppContent() {
         <InstagramFeed />
         <QuotationTool />
         <Laboratory />
+        <TechnicalFAQ />
         <StoryTeaser onOpenStory={navigateToHistory} />
         <LocationContact />
         <section id="resenas" className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 bg-[#0A0A0A] border-t border-zinc-900">
