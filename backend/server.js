@@ -15,6 +15,7 @@ import {
   getWhatsAppHistory
 } from './services/whatsappService.js';
 import {
+  initPersistentJwtSecret,
   hashPassword,
   verifyPassword,
   signToken,
@@ -421,14 +422,18 @@ app.post('/api/auth/login', async (req, res) => {
 });
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
+  const userPayload = {
+    id: req.user.id,
+    username: req.user.username,
+    role: req.user.role,
+    name: req.user.name
+  };
+  // Renovación automática (sliding session 365 días) para mantener la sesión iniciada hasta logout manual
+  const refreshedToken = signToken(userPayload);
   res.json({
     success: true,
-    user: {
-      id: req.user.id,
-      username: req.user.username,
-      role: req.user.role,
-      name: req.user.name
-    }
+    token: refreshedToken,
+    user: userPayload
   });
 });
 
@@ -2090,6 +2095,9 @@ app.get('/api/settings/:key', optionalAuth, async (req, res) => {
     return res.status(503).json({ error: 'Base de datos no disponible' });
   }
 
+  if (key === 'internal_jwt_secret') {
+    return res.status(403).json({ success: false, error: 'Clave reservada del sistema.' });
+  }
   try {
     const result = await query('SELECT value, updated_at FROM app_settings WHERE key = $1 LIMIT 1', [key]);
     if (result.rowCount === 0) {
@@ -2117,6 +2125,9 @@ app.post('/api/settings/:key', requireAdmin, async (req, res) => {
     return res.status(503).json({ error: 'Base de datos no disponible' });
   }
 
+  if (key === 'internal_jwt_secret') {
+    return res.status(403).json({ success: false, error: 'Clave reservada del sistema.' });
+  }
   if (value === undefined) {
     return res.status(400).json({ error: 'Se requiere el campo value en el cuerpo de la solicitud' });
   }
@@ -2158,7 +2169,7 @@ app.get('/api/backup', requireAdmin, async (req, res) => {
 
     const settingsMap = {};
     settingsRes.rows.forEach(r => {
-      if (r.key === 'google_ads_credentials') return; // Nunca exportar credenciales OAuth en backup
+      if (r.key === 'google_ads_credentials' || r.key === 'internal_jwt_secret') return; // Nunca exportar secretos en backup
       if (r.key === 'business_config' && r.value && typeof r.value === 'object') {
         const sanitized = { ...r.value };
         if (sanitized.afip) {
@@ -2973,6 +2984,7 @@ app.listen(PORT, '0.0.0.0', async () => {
   // Auto-verificación de tablas e índices en PostgreSQL
   try {
     await initDatabaseSchema();
+    await initPersistentJwtSecret(query);
     await ensureInitialUsers();
     await loadCredentialsFromDb();
     await initWhatsAppService({ query });

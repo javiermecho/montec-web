@@ -591,6 +591,11 @@ export async function verifySessionApi() {
   if (!getAuthToken()) return { success: false, status: 401 };
   const res = await request('/auth/me', { method: 'GET' });
   if (res.success && res.data?.user) {
+    if (res.data?.token) {
+      try {
+        localStorage.setItem(AUTH_TOKEN_KEY, res.data.token);
+      } catch {}
+    }
     return { success: true, user: res.data.user, status: 200 };
   }
   if (res.status === 401) {

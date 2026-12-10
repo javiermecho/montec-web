@@ -1,20 +1,58 @@
 import crypto from 'crypto';
 
-// Secreto JWT: usa variable de entorno obligatoria en producción;
-// si falta en desarrollo, genera un secreto efímero por proceso (nunca un valor fijo predecible).
+// Secreto JWT: usa JWT_SECRET de Railway si está configurado;
+// si no, lo persiste automáticamente en PostgreSQL (app_settings) para que las sesiones
+// sobrevivan reinicios y deploys sin cerrarse nunca salvo logout explícito.
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+let PERSISTED_DB_SECRET = '';
+
+export async function initPersistentJwtSecret(queryFn) {
+  const envSecret = (process.env.JWT_SECRET || '').trim();
+  if (envSecret.length >= 16) {
+    PERSISTED_DB_SECRET = envSecret;
+    return envSecret;
+  }
+
+  try {
+    const existing = await queryFn(
+      "SELECT value FROM app_settings WHERE key = 'internal_jwt_secret' LIMIT 1"
+    );
+    const stored = existing?.rows?.[0]?.value;
+    const storedSecret = typeof stored === 'string'
+      ? stored.trim()
+      : (stored && typeof stored.secret === 'string' ? stored.secret.trim() : '');
+
+    if (storedSecret.length >= 32) {
+      PERSISTED_DB_SECRET = storedSecret;
+      console.log('🔐 [Seguridad] Secreto JWT persistente cargado desde PostgreSQL (sesiones permanentes activas).');
+      return PERSISTED_DB_SECRET;
+    }
+
+    const generated = crypto.randomBytes(32).toString('hex');
+    await queryFn(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('internal_jwt_secret', $1::jsonb, CURRENT_TIMESTAMP)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP`,
+      [JSON.stringify({ secret: generated })]
+    );
+    PERSISTED_DB_SECRET = generated;
+    console.log('🔐 [Seguridad] Nuevo secreto JWT persistente generado y guardado en PostgreSQL.');
+    return PERSISTED_DB_SECRET;
+  } catch (err) {
+    console.warn('⚠️ [Seguridad] No se pudo persistir JWT_SECRET en PostgreSQL:', err.message);
+    return EPHEMERAL_FALLBACK_SECRET;
+  }
+}
 
 function getJwtSecret() {
   const envSecret = (process.env.JWT_SECRET || '').trim();
   if (envSecret.length >= 16) return envSecret;
-  if (process.env.NODE_ENV === 'production') {
-    console.warn('⚠️ [Seguridad] JWT_SECRET no configurado en Railway. Se usa secreto efímero (las sesiones expirarán al reiniciar).');
-  }
+  if (PERSISTED_DB_SECRET.length >= 32) return PERSISTED_DB_SECRET;
   return EPHEMERAL_FALLBACK_SECRET;
 }
 
 function getEncryptionKey() {
-  const raw = (process.env.ENCRYPTION_KEY || process.env.JWT_SECRET || EPHEMERAL_FALLBACK_SECRET).trim();
+  const raw = (process.env.ENCRYPTION_KEY || getJwtSecret()).trim();
   return crypto.createHash('sha256').update(raw).digest();
 }
 
