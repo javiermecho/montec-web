@@ -5,7 +5,7 @@ import { useData } from '../context/DataContext';
 import { getStoreTargetUrl } from '../hooks/useSubdomain';
 import { trackClickLlamadaOMapa, trackWhatsAppClick } from '../services/analytics';
 
-export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateOrderStatus, onOpenTracker }) {
+export default function Navbar({ onNavigateHistory, onNavigateFaq, onNavigateStore, onNavigateOrderStatus, onOpenTracker }) {
   const { setIsQuoteModalOpen, businessConfig } = useData();
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -41,7 +41,7 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
     { name: 'Inicio', href: '#inicio' },
     { name: 'Cotizador', href: '#cotizador' },
     { name: 'Laboratorio', href: '#laboratorio' },
-    { name: 'Dudas', href: '#dudas' },
+    { name: 'Dudas', href: '/dudas' },
     { name: 'Historia', href: '/historia' },
     { name: 'Tienda', href: getStoreTargetUrl(), isStore: true, badge: 'Tienda' },
     { name: 'Ubicación', href: '#ubicacion' },
@@ -178,6 +178,28 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
                       </span>
                     )}
                   </button>
+                );
+              }
+
+              if (link.name === 'Dudas') {
+                return (
+                  <a
+                    key={link.name}
+                    href="/dudas"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      if (onNavigateFaq) {
+                        onNavigateFaq();
+                      } else {
+                        window.history.pushState({}, '', '/dudas');
+                        window.dispatchEvent(new PopStateEvent('popstate'));
+                      }
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="relative px-3.5 py-1.5 text-sm font-medium text-zinc-300 hover:text-white transition-colors duration-200 rounded-lg hover:bg-white/5 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>{link.name}</span>
+                  </a>
                 );
               }
 
@@ -345,6 +367,29 @@ export default function Navbar({ onNavigateHistory, onNavigateStore, onNavigateO
                       </span>
                     )}
                   </button>
+                );
+              }
+
+              if (link.name === 'Dudas') {
+                return (
+                  <a
+                    key={link.name}
+                    href="/dudas"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setMobileMenuOpen(false);
+                      if (onNavigateFaq) {
+                        onNavigateFaq();
+                      } else {
+                        window.history.pushState({}, '', '/dudas');
+                        window.dispatchEvent(new PopStateEvent('popstate'));
+                      }
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="flex items-center justify-between px-3 py-2 text-base font-medium text-zinc-300 hover:text-white hover:bg-zinc-800/60 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <span>{link.name}</span>
+                  </a>
                 );
               }
 

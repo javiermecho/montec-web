@@ -385,7 +385,11 @@ export default function TechnicalFAQ() {
                   </a>
                   <button
                     type="button"
-                    onClick={() => setIsQuoteModalOpen(true)}
+                    onClick={() => {
+                      window.history.pushState({}, '', '/');
+                      window.dispatchEvent(new PopStateEvent('popstate'));
+                      setIsQuoteModalOpen(true);
+                    }}
                     className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 font-semibold text-sm transition-colors cursor-pointer"
                   >
                     <Calculator className="w-4 h-4 text-[#FF5500]" />

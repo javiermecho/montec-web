@@ -3,13 +3,13 @@ import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import QuotationTool from './components/QuotationTool';
 import Laboratory from './components/Laboratory';
-import TechnicalFAQ from './components/TechnicalFAQ';
 import StoryTeaser from './components/StoryTeaser';
 import InstagramFeed from './components/InstagramFeed';
 import LocationContact from './components/LocationContact';
 import GoogleReviewsCarousel from './components/GoogleReviewsCarousel';
 import Footer from './components/Footer';
 import HistoryPage from './pages/HistoryPage';
+import FaqPage from './pages/FaqPage';
 import StorePage from './pages/StorePage';
 import OrderStatusPage from './pages/OrderStatusPage';
 import AdsHardwareLandingPage from './pages/AdsHardwareLandingPage';
@@ -39,6 +39,25 @@ function checkIsHistoryPage() {
     search.includes('p=historia') ||
     hash === '#historia' ||
     hash === '#quienes-somos'
+  );
+}
+
+function checkIsFaqPage() {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  const search = window.location.search.toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  return (
+    path === '/dudas' ||
+    path.startsWith('/dudas/') ||
+    path === '/preguntas' ||
+    path.startsWith('/preguntas/') ||
+    path === '/guias' ||
+    path.startsWith('/guias/') ||
+    path === '/baterias' ||
+    path.startsWith('/baterias/') ||
+    search.includes('page=dudas') ||
+    hash === '#dudas'
   );
 }
 
@@ -81,6 +100,7 @@ function AppContent() {
   const { isTallerSubdomain, isAuthenticated, isOperator, isAdmin } = useAuth();
   const { isAdminOpen, setIsAdminOpen, isTallerOpen, setIsTallerOpen, setIsAdminAuthenticated } = useData();
   const [isHistoryPage, setIsHistoryPage] = useState(checkIsHistoryPage);
+  const [isFaqPage, setIsFaqPage] = useState(checkIsFaqPage);
   const [isOrderStatusPage, setIsOrderStatusPage] = useState(checkIsOrderStatusPage);
   const [isAdsLandingPage, setIsAdsLandingPage] = useState(checkIsAdsLandingPage);
   const [isTrackerModalOpen, setIsTrackerModalOpen] = useState(false);
@@ -102,6 +122,7 @@ function AppContent() {
   useEffect(() => {
     const handleUrlChange = () => {
       setIsHistoryPage(checkIsHistoryPage());
+      setIsFaqPage(checkIsFaqPage());
       setIsOrderStatusPage(checkIsOrderStatusPage());
       setIsAdsLandingPage(checkIsAdsLandingPage());
     };
@@ -123,6 +144,7 @@ function AppContent() {
   const navigateToHome = () => {
     window.history.pushState({}, '', '/');
     setIsHistoryPage(false);
+    setIsFaqPage(false);
     setIsOrderStatusPage(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -130,6 +152,15 @@ function AppContent() {
   const navigateToHistory = () => {
     window.history.pushState({}, '', '/historia');
     setIsHistoryPage(true);
+    setIsFaqPage(false);
+    setIsOrderStatusPage(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const navigateToFaq = () => {
+    window.history.pushState({}, '', '/dudas');
+    setIsHistoryPage(false);
+    setIsFaqPage(true);
     setIsOrderStatusPage(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -190,6 +221,11 @@ function AppContent() {
     return <HistoryPage onNavigateHome={navigateToHome} />;
   }
 
+  // MODO 2.4: PÁGINA DEDICADA DE DUDAS TÉCNICAS Y BATERÍAS IPHONE (/dudas)
+  if (isFaqPage) {
+    return <FaqPage onNavigateHome={navigateToHome} />;
+  }
+
   // MODO 2.5: PÁGINA PÚBLICA DE SEGUIMIENTO EN VIVO (/estado, /seguimiento, ?orden=...)
   if (isOrderStatusPage) {
     return <OrderStatusPage onNavigateHome={navigateToHome} />;
@@ -206,6 +242,7 @@ function AppContent() {
       {/* Navbar flotante superior con acceso a Tienda, admin y taller */}
       <Navbar 
         onNavigateHistory={navigateToHistory} 
+        onNavigateFaq={navigateToFaq}
         onNavigateStore={navigateToStore}
         onNavigateOrderStatus={() => navigateToOrderStatus()}
         onOpenTracker={() => setIsTrackerModalOpen(true)}
@@ -220,7 +257,6 @@ function AppContent() {
         <InstagramFeed />
         <QuotationTool />
         <Laboratory />
-        <TechnicalFAQ />
         <StoryTeaser onOpenStory={navigateToHistory} />
         <LocationContact />
         <section id="resenas" className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 bg-[#0A0A0A] border-t border-zinc-900">

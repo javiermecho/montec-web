@@ -99,7 +99,18 @@ export default function Footer({ onNavigateStore }) {
                 <a href="#laboratorio" className="hover:text-white transition-colors">Laboratorio Propio</a>
               </li>
               <li>
-                <a href="#dudas" className="hover:text-white transition-colors">Dudas: Baterías iPhone</a>
+                <a
+                  href="/dudas"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    window.history.pushState({}, '', '/dudas');
+                    window.dispatchEvent(new PopStateEvent('popstate'));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="hover:text-white transition-colors cursor-pointer"
+                >
+                  Dudas: Baterías iPhone
+                </a>
               </li>
               <li>
                 <a 

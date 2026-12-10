@@ -67,6 +67,15 @@ createPrerenderedPage({
   robots: 'index, follow'
 });
 
+// 1.5. Dudas y Guía de Baterías iPhone
+createPrerenderedPage({
+  subDir: 'dudas',
+  title: 'Guía Técnica y Dudas Frecuentes: Cambio de Batería iPhone | Montec Mar del Plata',
+  description: 'Todo sobre el cambio de batería de iPhone en Mar del Plata: qué es la condición, impacto en la reventa, baterías autoprogramables y las 4 opciones disponibles en Montec.',
+  canonical: 'https://montec.ar/dudas',
+  robots: 'index, follow'
+});
+
 // 2. Tienda
 createPrerenderedPage({
   subDir: 'tienda',
