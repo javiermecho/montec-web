@@ -46,6 +46,10 @@ import {
   getSearchPerformance,
   listVerifiedSites
 } from './services/searchConsoleService.js';
+import {
+  getInstagramStatus,
+  publishToInstagram
+} from './services/instagramService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -65,6 +69,8 @@ const DEFAULT_ALLOWED_ORIGINS = [
   'https://blue-mule-738753.hostingersite.com',
   'http://localhost:3000',
   'http://localhost:5173',
+  'http://taller.localhost:3000',
+  'http://taller.localhost:5173',
   'http://127.0.0.1:3000',
   'http://127.0.0.1:5173'
 ];
@@ -2967,6 +2973,32 @@ app.get('/api/whatsapp/history', requireAuth, async (req, res) => {
     res.json({ success: true, logs });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// =========================================================================
+// INSTAGRAM ADMIN & PUBLICACIÓN (@montec.arg)
+// =========================================================================
+app.get('/api/instagram/status', requireAuth, async (req, res) => {
+  try {
+    const status = await getInstagramStatus();
+    res.json({ success: true, ...status });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/instagram/publish', requireAuth, async (req, res) => {
+  try {
+    const { type, imagesBase64, caption, title } = req.body || {};
+    if (!Array.isArray(imagesBase64) || imagesBase64.length === 0) {
+      return res.status(400).json({ success: false, error: 'Falta al menos una imagen para publicar.' });
+    }
+    const result = await publishToInstagram({ type, imagesBase64, caption, title });
+    res.json({ success: true, ...result });
+  } catch (error) {
+    console.error('❌ Error publicando en Instagram:', error.message);
+    res.status(400).json({ success: false, error: error.message });
   }
 });
 

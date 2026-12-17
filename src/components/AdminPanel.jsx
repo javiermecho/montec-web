@@ -38,7 +38,8 @@ import {
   MousePointerClick,
   ChevronDown,
   History,
-  QrCode
+  QrCode,
+  Instagram
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
@@ -50,6 +51,7 @@ import AnalyticsTab from './admin/AnalyticsTab';
 import GoogleAdsTab from './admin/GoogleAdsTab';
 import SearchConsoleTab from './admin/SearchConsoleTab';
 import SmartAlertsTab from './admin/SmartAlertsTab';
+import InstagramAdminTab from './admin/InstagramAdminTab';
 import RepairOrdersManager from './taller/RepairOrdersManager';
 import SalesPOS from './pos/SalesPOS';
 import CommercialInvoicePOS from './pos/CommercialInvoicePOS';
@@ -123,6 +125,9 @@ export default function AdminPanel() {
       }
       if (params.get('tab') === 'smart_alerts' || params.get('tab') === 'alerts' || hash === '#alerts' || hash === '#smart_alerts') {
         return 'smart_alerts';
+      }
+      if (params.get('tab') === 'instagram' || hash === '#instagram') {
+        return 'instagram';
       }
       if (params.get('tab')) return params.get('tab');
     } catch (e) {}
@@ -496,6 +501,15 @@ export default function AdminPanel() {
               { id: 'whatsapp_templates', label: 'Plantillas de Mensajes', desc: 'Textos automáticos de avisos del taller', icon: MessageSquare, iconClass: 'text-emerald-400' },
               { id: 'whatsapp_closer', label: 'Cierre WhatsApp', desc: 'Asistente de ventas y seguimiento', icon: Zap, iconClass: 'text-amber-400' },
               { id: 'whatsapp_history', label: 'Historial de Envíos', desc: 'Mensajes enviados y estado de entrega', icon: History, iconClass: 'text-sky-400' }
+            ]
+          },
+          {
+            id: 'instagram_group',
+            label: 'Instagram',
+            icon: Instagram,
+            iconClass: 'text-pink-400',
+            items: [
+              { id: 'instagram', label: 'Instagram Studio (@montec.arg)', desc: 'Vista previa, historias, posts y carruseles', icon: Instagram, iconClass: 'text-pink-400' }
             ]
           },
           {
@@ -1583,6 +1597,13 @@ export default function AdminPanel() {
         {/* ============================================================== */}
         {activeTab === 'smart_alerts' && (
           <SmartAlertsTab />
+        )}
+
+        {/* ============================================================== */}
+        {/* PESTAÑA: INSTAGRAM STUDIO & PUBLICACIÓN (@montec.arg)          */}
+        {/* ============================================================== */}
+        {activeTab === 'instagram' && (
+          <InstagramAdminTab />
         )}
 
         {/* ============================================================== */}
