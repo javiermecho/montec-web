@@ -683,6 +683,101 @@ async function tickAutopilot() {
   }
 }
 
+// =========================================================================
+// GENERACIÓN DE IMÁGENES CON IA (Gemini Nano Banana + fallback gratuito Flux)
+// =========================================================================
+export async function generateAiImage({ prompt = '', format = 'post' }) {
+  const cleanPrompt = String(prompt || '').trim();
+  if (!cleanPrompt || cleanPrompt.length < 3) {
+    throw new Error('Escribí una descripción de la imagen que querés generar.');
+  }
+
+  const isStory = format === 'story';
+  const width = 1080;
+  const height = isStory ? 1920 : 1350;
+  const aspectHint = isStory ? 'vertical 9:16 composition for Instagram Story' : 'vertical 4:5 portrait composition for Instagram Post';
+  const enhancedPrompt = `${cleanPrompt}. Professional studio photography, clean commercial lighting, high detail, subtle dark tech workshop aesthetic with warm orange accents, ${aspectHint}, no watermark, no random garbled text.`;
+
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+
+  // 1) Si hay GEMINI_API_KEY en Railway, usar Gemini Nano Banana 2.1 (Interactions API)
+  if (geminiKey) {
+    try {
+      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+        method: 'POST',
+        headers: {
+          'x-goog-api-key': geminiKey,
+          'Content-Type': 'application/json',
+          'Api-Revision': '2026-05-20'
+        },
+        body: JSON.stringify({
+          model: 'gemini-nano-banana-2.1',
+          input: [{ type: 'text', text: enhancedPrompt }]
+        })
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const directImg = data?.output_image?.data;
+        const outputPart = Array.isArray(data?.outputs)
+          ? data.outputs.find((o) => o?.type === 'image' && o?.data)
+          : null;
+        const b64 = directImg || outputPart?.data;
+        const mime = data?.output_image?.mime_type || outputPart?.mime_type || 'image/png';
+        if (b64) {
+          return {
+            imageBase64: `data:${mime};base64,${b64}`,
+            provider: 'gemini-nano-banana-2.1'
+          };
+        }
+      } else {
+        const errTxt = await res.text().catch(() => '');
+        console.warn(`⚠️ Gemini image API devolvió ${res.status}, usando fallback Flux:`, errTxt.slice(0, 160));
+      }
+    } catch (err) {
+      console.warn('⚠️ Error llamando a Gemini image API, usando fallback Flux:', err.message);
+    }
+  }
+
+  // 2) Fallback gratuito sin API key (Pollinations Flux)
+  const seed = Math.floor(Math.random() * 1000000);
+  const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+    enhancedPrompt
+  )}?width=${width}&height=${height}&nologo=true&enhance=true&model=flux&seed=${seed}`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  try {
+    const res = await fetch(pollUrl, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'MontecInstagramStudio/1.0' }
+    });
+    clearTimeout(timeout);
+
+    if (!res.ok) {
+      throw new Error(`El generador gratuito devolvió HTTP ${res.status}. Probá de nuevo o cargá GEMINI_API_KEY en Railway.`);
+    }
+
+    const contentType = res.headers.get('content-type') || 'image/jpeg';
+    if (!contentType.startsWith('image/')) {
+      throw new Error('El generador no devolvió una imagen válida. Intentá de nuevo en unos segundos.');
+    }
+
+    const arrayBuf = await res.arrayBuffer();
+    const base64 = Buffer.from(arrayBuf).toString('base64');
+    return {
+      imageBase64: `data:${contentType};base64,${base64}`,
+      provider: 'flux-free'
+    };
+  } catch (err) {
+    clearTimeout(timeout);
+    if (err.name === 'AbortError') {
+      throw new Error('La generación tardó demasiado. Probá con una descripción más corta.');
+    }
+    throw err;
+  }
+}
+
 export async function initInstagramService({ query, isDbConnected } = {}) {
   dbQuery = query || null;
   dbIsConnected = isDbConnected || (() => false);

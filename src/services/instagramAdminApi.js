@@ -60,5 +60,11 @@ export const instagramAdminApi = {
       method: 'PUT',
       body: JSON.stringify(config)
     });
+  },
+  generateAiImage({ prompt, format }) {
+    return apiRequest('/instagram/generate-image', {
+      method: 'POST',
+      body: JSON.stringify({ prompt, format })
+    });
   }
 };

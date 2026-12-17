@@ -54,7 +54,8 @@ import {
   deleteQueueItem,
   publishQueuedItemNow,
   updateAutopilotConfig,
-  getHostedMedia
+  getHostedMedia,
+  generateAiImage
 } from './services/instagramService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -3073,6 +3074,17 @@ app.put('/api/instagram/config', requireAuth, async (req, res) => {
     const config = await updateAutopilotConfig(req.body || {});
     res.json({ success: true, config });
   } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/instagram/generate-image', requireAuth, async (req, res) => {
+  try {
+    const { prompt, format } = req.body || {};
+    const result = await generateAiImage({ prompt, format });
+    res.json({ success: true, ...result });
+  } catch (error) {
+    console.error('❌ Error generando imagen IA:', error.message);
     res.status(400).json({ success: false, error: error.message });
   }
 });

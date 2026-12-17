@@ -21,7 +21,10 @@ import {
   FolderUp,
   Save,
   Play,
-  ListChecks
+  ListChecks,
+  Calendar,
+  Wand2,
+  X
 } from 'lucide-react';
 import { useData } from '../../context/DataContext';
 import { instagramAdminApi } from '../../services/instagramAdminApi';
@@ -49,6 +52,85 @@ const DIAS_SEMANA = [
 
 const ARCHIVOS_IGNORADOS = /^(montec|logo|folleto|banner)\./i;
 const NOMBRE_GENERICO = /^(whatsapp image|img[_-]|pxl[_-]|dsc[_-]|screenshot|captura)/i;
+
+const PROMPTS_RAPIDOS_IA = [
+  'Técnico reparando pantalla de iPhone 15 en mesa de laboratorio moderna con herramientas de precisión y luz cálida naranja',
+  'Notebook gamer abierta en escritorio técnico recibiendo limpieza interna y pasta térmica nueva, iluminación profesional',
+  'Primer plano cinematográfico de smartphone moderno cargando sobre escritorio oscuro elegante con reflejos naranjas',
+  'Accesorios tecnológicos premium: cargador rápido, cable trenzado y vidrio templado sobre mesa negra minimalista'
+];
+
+const MESES_ES = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+];
+
+function buildScheduledCalendarMap(queue = [], history = [], config = {}) {
+  const byDate = {};
+  const addEvent = (dateKey, ev) => {
+    if (!byDate[dateKey]) byDate[dateKey] = [];
+    byDate[dateKey].push(ev);
+  };
+
+  // 1) Eventos ya publicados (historial)
+  for (const item of history) {
+    const dt = new Date(item.publishedAt || item.createdAt);
+    if (isNaN(dt.getTime())) continue;
+    const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const time = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+    addEvent(key, {
+      ...item,
+      calendarState: 'published',
+      scheduledTime: time
+    });
+  }
+
+  // 2) Proyección futura de la cola pendiente según días y horarios del Autopiloto
+  const pendingPosts = queue.filter((q) => q.status === 'pending' && q.type !== 'story');
+  const pendingStories = queue.filter((q) => q.status === 'pending' && q.type === 'story');
+  const postDays = Array.isArray(config.postDays) ? config.postDays : [1, 3, 5];
+  const storyDays = Array.isArray(config.storyDays) ? config.storyDays : [1, 2, 3, 4, 5, 6];
+  const postTime = config.postTime || '11:00';
+  const storyTime = config.storyTime || '10:15';
+
+  const now = new Date();
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const toMinutes = (hhmm) => {
+    const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+
+  let pIdx = 0;
+  let sIdx = 0;
+
+  for (let offset = 0; offset < 120 && (pIdx < pendingPosts.length || sIdx < pendingStories.length); offset++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+    const dow = d.getDay();
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    if (pIdx < pendingPosts.length && postDays.includes(dow)) {
+      if (offset > 0 || toMinutes(postTime) > nowMinutes) {
+        addEvent(key, {
+          ...pendingPosts[pIdx++],
+          calendarState: 'scheduled',
+          scheduledTime: postTime
+        });
+      }
+    }
+
+    if (sIdx < pendingStories.length && storyDays.includes(dow)) {
+      if (offset > 0 || toMinutes(storyTime) > nowMinutes) {
+        addEvent(key, {
+          ...pendingStories[sIdx++],
+          calendarState: 'scheduled',
+          scheduledTime: storyTime
+        });
+      }
+    }
+  }
+
+  return byDate;
+}
 
 const PLANTILLAS_HISTORIA = [
   {
@@ -772,6 +854,19 @@ export default function InstagramAdminTab() {
   const canvasRef = useRef(null);
   const fileInputRef = useRef(null);
 
+  // Cuadro de diálogo IA para generar imágenes
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiError, setAiError] = useState('');
+
+  // Calendario visual con hover
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+  const [hoveredDayKey, setHoveredDayKey] = useState(null);
+
   const cargarEstado = useCallback(async () => {
     setLoadingStatus(true);
     try {
@@ -1031,6 +1126,45 @@ export default function InstagramAdminTab() {
     }
   };
 
+  const handleGenerateAiImage = async () => {
+    if (!aiPrompt.trim()) {
+      setAiError('Describí qué imagen querés que genere la IA.');
+      return;
+    }
+    setAiGenerating(true);
+    setAiError('');
+    try {
+      const targetFormat = visualStyle === 'carousel' ? 'post' : format;
+      const res = await instagramAdminApi.generateAiImage({
+        prompt: aiPrompt.trim(),
+        format: targetFormat
+      });
+      const img = await new Promise((resolve, reject) => {
+        const imageObj = new Image();
+        imageObj.onload = () => resolve(imageObj);
+        imageObj.onerror = () => reject(new Error('No se pudo cargar la imagen generada.'));
+        imageObj.src = res.imageBase64;
+      });
+      setPhotoImg(img);
+      setPhotoName(`IA (${res.provider || 'generada'})`);
+      if (visualStyle === 'carousel') setVisualStyle('clean');
+      setStoryData((prev) => ({
+        ...prev,
+        badge: 'MONTEC MAR DEL PLATA',
+        titulo: aiPrompt.trim().slice(0, 56)
+      }));
+      setAiModalOpen(false);
+      setFeedback({
+        type: 'success',
+        message: '✨ ¡Imagen generada con IA! Ya la tenés en la vista previa lista para encolar o publicar.'
+      });
+    } catch (err) {
+      setAiError(err.message || 'No se pudo generar la imagen.');
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
   const cardBg = isLight
     ? 'bg-white border-zinc-200 text-zinc-900'
     : 'bg-zinc-900/80 border-zinc-800 text-zinc-100';
@@ -1042,10 +1176,29 @@ export default function InstagramAdminTab() {
   }`;
 
   const queue = status?.queue || [];
+  const history = status?.history || [];
   const pendingPosts = queue.filter((q) => q.status === 'pending' && q.type !== 'story').length;
   const pendingStories = queue.filter((q) => q.status === 'pending' && q.type === 'story').length;
   const currentSlide = carouselSlides[activeSlideIdx] || {};
   const isPreviewStory = format === 'story' && visualStyle !== 'carousel';
+
+  // Construcción del calendario mensual
+  const calendarEventsMap = buildScheduledCalendarMap(queue, history, config);
+  const calYear = calendarMonth.getFullYear();
+  const calMonthIdx = calendarMonth.getMonth();
+  const firstDayDow = new Date(calYear, calMonthIdx, 1).getDay(); // 0=Dom..6=Sáb
+  const startOffset = firstDayDow === 0 ? 6 : firstDayDow - 1; // Lunes = 0
+  const daysInMonth = new Date(calYear, calMonthIdx + 1, 0).getDate();
+  const todayObj = new Date();
+  const todayKey = `${todayObj.getFullYear()}-${String(todayObj.getMonth() + 1).padStart(2, '0')}-${String(
+    todayObj.getDate()
+  ).padStart(2, '0')}`;
+  const calendarCells = [];
+  for (let i = 0; i < startOffset; i++) calendarCells.push(null);
+  for (let day = 1; day <= daysInMonth; day++) {
+    const key = `${calYear}-${String(calMonthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    calendarCells.push({ day, key, events: calendarEventsMap[key] || [] });
+  }
 
   return (
     <div className="space-y-6">
@@ -1275,7 +1428,180 @@ export default function InstagramAdminTab() {
         </div>
       </div>
 
-      {/* 3. COLA AUTOMÁTICA (PENDIENTES) */}
+      {/* 3. CALENDARIO VISUAL DE PUBLICACIONES (CON HOVER) */}
+      <div className={`rounded-2xl border p-5 space-y-4 ${cardBg}`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-orange-400" />
+              Calendario de Publicaciones (apoyá el cursor sobre un día)
+            </h3>
+            <p className="text-xs text-zinc-400">
+              Proyección automática según tu Cola ({pendingPosts} posts · {pendingStories} historias) y los horarios del Autopiloto.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCalendarMonth(new Date(calYear, calMonthIdx - 1, 1))}
+              className={`p-1.5 rounded-lg border ${
+                isLight ? 'border-zinc-300 hover:bg-zinc-100' : 'border-zinc-700 hover:bg-zinc-800'
+              }`}
+              aria-label="Mes anterior"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="text-xs font-extrabold min-w-[130px] text-center">
+              {MESES_ES[calMonthIdx]} {calYear}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCalendarMonth(new Date(calYear, calMonthIdx + 1, 1))}
+              className={`p-1.5 rounded-lg border ${
+                isLight ? 'border-zinc-300 hover:bg-zinc-100' : 'border-zinc-700 hover:bg-zinc-800'
+              }`}
+              aria-label="Mes siguiente"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Leyenda */}
+        <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-400">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> Post / Carrusel programado
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-pink-500" /> Historia programada
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Ya publicado
+          </span>
+        </div>
+
+        {/* Grilla del mes */}
+        <div className="grid grid-cols-7 gap-1.5 text-center">
+          {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((d) => (
+            <div key={d} className="text-[11px] font-bold uppercase text-zinc-400 py-1">
+              {d}
+            </div>
+          ))}
+
+          {calendarCells.map((cell, idx) => {
+            if (!cell) return <div key={`empty_${idx}`} className="h-16 rounded-xl" />;
+            const isToday = cell.key === todayKey;
+            const hasEvents = cell.events.length > 0;
+            const isHovered = hoveredDayKey === cell.key;
+            const colPos = idx % 7;
+            const tooltipAlign =
+              colPos <= 1 ? 'left-0' : colPos >= 5 ? 'right-0' : 'left-1/2 -translate-x-1/2';
+
+            return (
+              <div
+                key={cell.key}
+                onMouseEnter={() => hasEvents && setHoveredDayKey(cell.key)}
+                onMouseLeave={() => setHoveredDayKey((cur) => (cur === cell.key ? null : cur))}
+                onClick={() => hasEvents && setHoveredDayKey((cur) => (cur === cell.key ? null : cell.key))}
+                className={`relative h-16 sm:h-20 rounded-xl border p-1.5 flex flex-col justify-between text-left transition ${
+                  hasEvents ? 'cursor-pointer' : ''
+                } ${
+                  isToday
+                    ? 'border-orange-500 bg-orange-500/10'
+                    : hasEvents
+                    ? isLight
+                      ? 'border-zinc-300 bg-zinc-50 hover:border-orange-400'
+                      : 'border-zinc-700 bg-zinc-950/70 hover:border-orange-500/70'
+                    : isLight
+                    ? 'border-zinc-200/70 bg-white'
+                    : 'border-zinc-800/70 bg-zinc-950/30'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className={`text-xs font-bold ${isToday ? 'text-orange-400' : ''}`}>
+                    {cell.day}
+                  </span>
+                  {hasEvents && (
+                    <span className="text-[10px] font-bold text-zinc-400">{cell.events.length}</span>
+                  )}
+                </div>
+
+                {/* Indicadores dentro del día */}
+                <div className="flex flex-wrap gap-1">
+                  {cell.events.slice(0, 3).map((ev, ei) => (
+                    <span
+                      key={`${ev.id}_${ei}`}
+                      className={`h-2 rounded-full ${
+                        ev.calendarState === 'published'
+                          ? 'w-2 bg-emerald-500'
+                          : ev.type === 'story'
+                          ? 'w-4 bg-pink-500'
+                          : 'w-4 bg-orange-500'
+                      }`}
+                    />
+                  ))}
+                </div>
+
+                {/* POPOVER FLOTANTE AL APOYAR EL CURSOR */}
+                {hasEvents && isHovered && (
+                  <div
+                    className={`absolute z-50 bottom-full mb-2 w-72 rounded-2xl border p-3 shadow-2xl pointer-events-none ${tooltipAlign} ${
+                      isLight
+                        ? 'bg-white border-zinc-300 text-zinc-900'
+                        : 'bg-zinc-950 border-zinc-700 text-zinc-100'
+                    }`}
+                  >
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-orange-400 mb-2">
+                      {cell.day} de {MESES_ES[calMonthIdx]} · {cell.events.length}{' '}
+                      {cell.events.length === 1 ? 'publicación' : 'publicaciones'}
+                    </div>
+                    <div className="space-y-2">
+                      {cell.events.map((ev, ei) => (
+                        <div
+                          key={`${ev.id}_tip_${ei}`}
+                          className={`flex items-center gap-2.5 p-2 rounded-xl border ${
+                            isLight ? 'border-zinc-200 bg-zinc-50' : 'border-zinc-800 bg-zinc-900/80'
+                          }`}
+                        >
+                          {ev.previewUrl && (
+                            <img
+                              src={ev.previewUrl}
+                              alt={ev.title}
+                              className="w-10 h-12 object-cover rounded-lg border border-zinc-700 shrink-0 bg-black"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded uppercase ${
+                                  ev.calendarState === 'published'
+                                    ? 'bg-emerald-500/20 text-emerald-400'
+                                    : ev.type === 'story'
+                                    ? 'bg-pink-500/20 text-pink-400'
+                                    : 'bg-orange-500/20 text-orange-400'
+                                }`}
+                              >
+                                {ev.type} · {ev.scheduledTime} hs
+                              </span>
+                            </div>
+                            <div className="text-xs font-bold truncate mt-0.5">{ev.title}</div>
+                            <div className="text-[10px] text-zinc-400">
+                              {ev.calendarState === 'published' ? 'Publicado' : 'Programado (Autopiloto)'}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 4. COLA AUTOMÁTICA (PENDIENTES) */}
       <div className={`rounded-2xl border p-5 space-y-3 ${cardBg}`}>
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold flex items-center gap-2">
@@ -1442,6 +1768,17 @@ export default function InstagramAdminTab() {
                   >
                     <Upload className="w-4 h-4" />
                     {photoImg ? 'Cambiar foto' : 'Subir foto del taller'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiError('');
+                      setAiModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-500 hover:from-purple-700 hover:to-pink-600 text-white font-bold text-xs shadow transition"
+                  >
+                    <Wand2 className="w-4 h-4" />
+                    Generar imagen con IA
                   </button>
                   {photoImg && (
                     <button
@@ -1762,6 +2099,96 @@ export default function InstagramAdminTab() {
           )}
         </div>
       </div>
+
+      {/* MODAL / CUADRO DE DIÁLOGO: GENERAR IMAGEN CON IA */}
+      {aiModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div
+            className={`w-full max-w-lg rounded-2xl border p-6 space-y-4 shadow-2xl ${
+              isLight ? 'bg-white border-zinc-200 text-zinc-900' : 'bg-zinc-900 border-zinc-700 text-zinc-100'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold flex items-center gap-2">
+                <Wand2 className="w-5 h-5 text-purple-400" />
+                Generar imagen con IA para Montec
+              </h3>
+              <button
+                type="button"
+                onClick={() => !aiGenerating && setAiModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-zinc-800/40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-zinc-400">
+              Describí la foto o escena que querés crear. La IA la genera en formato{' '}
+              <strong>{format === 'story' ? 'Historia (1080×1920)' : 'Post (1080×1350)'}</strong> y la
+              carga directo en tu vista previa con el sello de Montec.
+            </p>
+
+            <div>
+              <label className={labelCls}>¿Qué querés que cree la IA?</label>
+              <textarea
+                rows={3}
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                placeholder="Ej: Un celular iPhone siendo reparado en un taller técnico moderno con luces naranjas..."
+                className={inputCls}
+                disabled={aiGenerating}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-semibold text-zinc-400">Ideas rápidas (tocá para usar):</span>
+              <div className="flex flex-wrap gap-1.5">
+                {PROMPTS_RAPIDOS_IA.map((idea, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    disabled={aiGenerating}
+                    onClick={() => setAiPrompt(idea)}
+                    className={`text-left text-[11px] px-2.5 py-1.5 rounded-lg border transition ${
+                      isLight
+                        ? 'border-zinc-200 hover:border-purple-400 bg-zinc-50 text-zinc-700'
+                        : 'border-zinc-800 hover:border-purple-500/60 bg-zinc-950 text-zinc-300'
+                    }`}
+                  >
+                    ✨ {idea.slice(0, 48)}...
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {aiError && (
+              <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-400">
+                {aiError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={aiGenerating}
+                onClick={() => setAiModalOpen(false)}
+                className="px-4 py-2.5 rounded-xl border border-zinc-700 text-xs font-bold hover:bg-zinc-800/50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={aiGenerating}
+                onClick={handleGenerateAiImage}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-pink-500 hover:from-purple-700 hover:to-pink-600 disabled:opacity-50 text-white text-xs font-extrabold shadow-lg"
+              >
+                <Sparkles className={`w-4 h-4 ${aiGenerating ? 'animate-spin' : ''}`} />
+                {aiGenerating ? 'Generando imagen (10-20 seg)...' : 'Generar ahora'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
