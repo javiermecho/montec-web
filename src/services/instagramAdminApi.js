@@ -39,10 +39,10 @@ export const instagramAdminApi = {
       body: JSON.stringify({ type, imagesBase64, caption, title })
     });
   },
-  enqueue({ type, imagesBase64, caption, title }) {
+  enqueue({ type, imagesBase64, caption, title, scheduledAt }) {
     return apiRequest('/instagram/queue', {
       method: 'POST',
-      body: JSON.stringify({ type, imagesBase64, caption, title })
+      body: JSON.stringify({ type, imagesBase64, caption, title, scheduledAt })
     });
   },
   removeFromQueue(id) {

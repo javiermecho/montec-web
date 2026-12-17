@@ -103,9 +103,13 @@ async function ensureTables() {
       status TEXT NOT NULL DEFAULT 'pending',
       error_message TEXT DEFAULT '',
       ig_media_id TEXT DEFAULT '',
+      scheduled_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       published_at TIMESTAMPTZ
     );
+  `);
+  await dbQuery(`
+    ALTER TABLE instagram_queue ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ;
   `);
   await dbQuery(`
     CREATE TABLE IF NOT EXISTS instagram_config (
@@ -146,6 +150,7 @@ function mapQueueRow(row) {
     status: row.status || 'pending',
     errorMessage: row.error_message ?? row.errorMessage ?? '',
     igMediaId: row.ig_media_id ?? row.igMediaId ?? '',
+    scheduledAt: row.scheduled_at ?? row.scheduledAt ?? null,
     createdAt: row.created_at ?? row.createdAt ?? new Date().toISOString(),
     publishedAt: row.published_at ?? row.publishedAt ?? null
   };
@@ -234,12 +239,13 @@ export async function listQueueItems() {
 async function saveQueueItem(item) {
   if (dbQuery && dbIsConnected()) {
     await dbQuery(
-      `INSERT INTO instagram_queue (id, type, title, caption, image_urls, status, error_message, ig_media_id, created_at, published_at)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)
+      `INSERT INTO instagram_queue (id, type, title, caption, image_urls, status, error_message, ig_media_id, scheduled_at, created_at, published_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11)
        ON CONFLICT (id) DO UPDATE SET
          status = EXCLUDED.status,
          error_message = EXCLUDED.error_message,
          ig_media_id = EXCLUDED.ig_media_id,
+         scheduled_at = EXCLUDED.scheduled_at,
          published_at = EXCLUDED.published_at`,
       [
         item.id,
@@ -250,6 +256,7 @@ async function saveQueueItem(item) {
         item.status,
         item.errorMessage || '',
         item.igMediaId || '',
+        item.scheduledAt || null,
         item.createdAt,
         item.publishedAt || null
       ]
@@ -473,11 +480,22 @@ async function publishPublicUrlsToInstagram({ type, imageUrls, caption }) {
 // =========================================================================
 // OPERACIONES PRINCIPALES EXPUESTAS AL API
 // =========================================================================
+function parseScheduledAtArgentina(raw) {
+  if (!raw) return null;
+  const str = String(raw).trim();
+  if (!str) return null;
+  // Si viene de <input type="datetime-local"> ("YYYY-MM-DDTHH:mm"), asumimos hora Argentina (-03:00)
+  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(str) ? `${str}-03:00` : str;
+  const dt = new Date(normalized);
+  return isNaN(dt.getTime()) ? null : dt.toISOString();
+}
+
 export async function enqueueInstagramItem({
   type = 'post',
   imagesBase64 = [],
   caption = '',
   title = '',
+  scheduledAt = null,
   publicBaseUrl = ''
 }) {
   if (!Array.isArray(imagesBase64) || imagesBase64.length === 0) {
@@ -499,6 +517,7 @@ export async function enqueueInstagramItem({
     status: 'pending',
     error_message: '',
     ig_media_id: '',
+    scheduled_at: parseScheduledAtArgentina(scheduledAt),
     created_at: new Date().toISOString(),
     published_at: null
   });
@@ -636,12 +655,30 @@ async function tickAutopilot() {
   schedulerBusy = true;
 
   try {
+    const allItems = await listQueueItems();
+    const pending = allItems.filter((x) => x.status === 'pending');
+
+    // 0. Publicar primero ítems con FECHA Y HORA EXACTA vencida (siempre activos)
+    const nowMs = Date.now();
+    const dueScheduled = pending.filter(
+      (x) => x.scheduledAt && !isNaN(new Date(x.scheduledAt).getTime()) && new Date(x.scheduledAt).getTime() <= nowMs
+    );
+    for (const item of dueScheduled) {
+      try {
+        console.log(`🗓️ [Instagram Programado] Publicando ${item.type} agendado: "${item.title}"...`);
+        await publishQueuedItemNow(item.id);
+        console.log(`🚀 [Instagram Programado] ¡Publicado en @montec.arg!`);
+      } catch (err) {
+        console.error(`❌ [Instagram Programado] Error publicando "${item.title}":`, err.message);
+      }
+    }
+
     const config = await getAutopilotConfig();
     if (!config.enabled) return;
 
     const now = getArgentinaNow();
-    const allItems = await listQueueItems();
-    const pending = allItems.filter((x) => x.status === 'pending');
+    // Los turnos genéricos del autopiloto solo consumen ítems SIN fecha fija
+    const unscheduledPending = pending.filter((x) => !x.scheduledAt);
 
     // 1. Revisar turno de POST / CARRUSEL
     if (
@@ -650,7 +687,7 @@ async function tickAutopilot() {
       config.lastPostSlot !== now.slotKey
     ) {
       await updateAutopilotConfig({ lastPostSlot: now.slotKey });
-      const nextPost = pending.find((x) => x.type === 'post' || x.type === 'carousel');
+      const nextPost = unscheduledPending.find((x) => x.type === 'post' || x.type === 'carousel');
       if (nextPost) {
         console.log(`🤖 [Instagram Autopiloto] Publicando ${nextPost.type}: "${nextPost.title}"...`);
         await publishQueuedItemNow(nextPost.id);
@@ -667,7 +704,7 @@ async function tickAutopilot() {
       config.lastStorySlot !== now.slotKey
     ) {
       await updateAutopilotConfig({ lastStorySlot: now.slotKey });
-      const nextStory = pending.find((x) => x.type === 'story');
+      const nextStory = unscheduledPending.find((x) => x.type === 'story');
       if (nextStory) {
         console.log(`🤖 [Instagram Autopiloto] Publicando historia: "${nextStory.title}"...`);
         await publishQueuedItemNow(nextStory.id);

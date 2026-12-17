@@ -3036,12 +3036,13 @@ app.post('/api/instagram/publish', requireAuth, async (req, res) => {
 
 app.post('/api/instagram/queue', requireAuth, async (req, res) => {
   try {
-    const { type, imagesBase64, caption, title } = req.body || {};
+    const { type, imagesBase64, caption, title, scheduledAt } = req.body || {};
     const item = await enqueueInstagramItem({
       type,
       imagesBase64,
       caption,
       title,
+      scheduledAt,
       publicBaseUrl: getRequestBaseUrl(req)
     });
     res.json({ success: true, item });
