@@ -24,7 +24,8 @@ import {
   ListChecks,
   Calendar,
   Wand2,
-  X
+  X,
+  Eye
 } from 'lucide-react';
 import { useData } from '../../context/DataContext';
 import { instagramAdminApi } from '../../services/instagramAdminApi';
@@ -911,6 +912,10 @@ export default function InstagramAdminTab() {
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
   const [hoveredDayKey, setHoveredDayKey] = useState(null);
+
+  // Modal de vista previa completa para ítems de la Cola o Historial
+  const [previewModalItem, setPreviewModalItem] = useState(null);
+  const [previewModalSlide, setPreviewModalSlide] = useState(0);
 
   const cargarEstado = useCallback(async () => {
     setLoadingStatus(true);
@@ -1864,11 +1869,26 @@ export default function InstagramAdminTab() {
                 }`}
               >
                 {item.previewUrl && (
-                  <img
-                    src={item.previewUrl}
-                    alt={item.title}
-                    className="w-full h-44 object-cover bg-black"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewModalItem(item);
+                      setPreviewModalSlide(0);
+                    }}
+                    className="group relative w-full h-44 bg-black overflow-hidden block text-left"
+                    title="Ver imagen completa"
+                  >
+                    <img
+                      src={item.previewUrl}
+                      alt={item.title}
+                      className="w-full h-full object-cover group-hover:scale-105 transition"
+                    />
+                    <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/80 text-white text-xs font-bold border border-white/20">
+                        <Eye className="w-3.5 h-3.5" /> Ver completa
+                      </span>
+                    </div>
+                  </button>
                 )}
                 <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
                   <div>
@@ -1908,6 +1928,17 @@ export default function InstagramAdminTab() {
                     >
                       <Play className="w-3 h-3" />
                       {busyAction === `pub_${item.id}` ? 'Subiendo...' : 'Publicar ya'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewModalItem(item);
+                        setPreviewModalSlide(0);
+                      }}
+                      className="p-1.5 rounded-lg border border-zinc-700 hover:bg-orange-500/20 hover:border-orange-500/40 text-zinc-400 hover:text-orange-400"
+                      title="Ver vista previa completa"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
@@ -2390,6 +2421,140 @@ export default function InstagramAdminTab() {
           )}
         </div>
       </div>
+
+      {/* MODAL DE VISTA PREVIA COMPLETA (COLA / HISTORIAL) */}
+      {previewModalItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+          onClick={() => setPreviewModalItem(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-xl rounded-2xl border p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto ${
+              isLight ? 'bg-white border-zinc-200 text-zinc-900' : 'bg-zinc-900 border-zinc-700 text-zinc-100'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
+                      previewModalItem.type === 'story'
+                        ? 'bg-pink-500/20 text-pink-400'
+                        : previewModalItem.type === 'carousel'
+                        ? 'bg-sky-500/20 text-sky-400'
+                        : 'bg-orange-500/20 text-orange-400'
+                    }`}
+                  >
+                    {previewModalItem.type}
+                  </span>
+                  {previewModalItem.scheduledAt && (
+                    <span className="text-xs font-semibold text-orange-400">
+                      📅{' '}
+                      {new Date(previewModalItem.scheduledAt).toLocaleString('es-AR', {
+                        dateStyle: 'short',
+                        timeStyle: 'short'
+                      })}{' '}
+                      hs
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-sm font-extrabold mt-1">{previewModalItem.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewModalItem(null)}
+                className="p-1.5 rounded-lg hover:bg-zinc-800/40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Imagen completa sin recorte */}
+            {(() => {
+              const urls =
+                previewModalItem.imageUrls?.length > 0
+                  ? previewModalItem.imageUrls
+                  : previewModalItem.previewUrl
+                  ? [previewModalItem.previewUrl]
+                  : [];
+              const currentUrl = urls[previewModalSlide] || urls[0];
+              return (
+                <div className="space-y-2">
+                  <div className="relative rounded-xl overflow-hidden bg-black border border-zinc-800 flex items-center justify-center">
+                    {currentUrl && (
+                      <img
+                        src={currentUrl}
+                        alt={previewModalItem.title}
+                        className="max-h-[62vh] w-auto object-contain mx-auto"
+                      />
+                    )}
+                    {urls.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewModalSlide((i) => Math.max(0, i - 1))}
+                          disabled={previewModalSlide === 0}
+                          className="absolute left-2 top-1/2 -translate-y-1/2 p-2 rounded-full bg-black/70 text-white disabled:opacity-30"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewModalSlide((i) => Math.min(urls.length - 1, i + 1))}
+                          disabled={previewModalSlide === urls.length - 1}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-full bg-black/70 text-white disabled:opacity-30"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {urls.length > 1 && (
+                    <div className="text-center text-xs text-zinc-400">
+                      Placa {previewModalSlide + 1} de {urls.length}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {previewModalItem.caption && (
+              <div
+                className={`rounded-xl border p-3 text-xs whitespace-pre-wrap ${
+                  isLight ? 'border-zinc-200 bg-zinc-50 text-zinc-800' : 'border-zinc-800 bg-zinc-950 text-zinc-300'
+                }`}
+              >
+                {previewModalItem.caption}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              {previewModalItem.status !== 'published' && (
+                <button
+                  type="button"
+                  disabled={busyAction !== ''}
+                  onClick={async () => {
+                    const target = previewModalItem;
+                    setPreviewModalItem(null);
+                    await handlePublishQueued(target);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-zinc-950 text-xs font-extrabold"
+                >
+                  <Play className="w-3.5 h-3.5" /> Publicar ya
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPreviewModalItem(null)}
+                className="px-4 py-2 rounded-xl border border-zinc-700 text-xs font-bold hover:bg-zinc-800/40"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL / CUADRO DE DIÁLOGO: GENERAR IMAGEN CON IA */}
       {aiModalOpen && (
