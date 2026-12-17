@@ -15,7 +15,13 @@ import {
   Trash2,
   Sparkles,
   ExternalLink,
-  Clock
+  Clock,
+  Power,
+  CalendarPlus,
+  FolderUp,
+  Save,
+  Play,
+  ListChecks
 } from 'lucide-react';
 import { useData } from '../../context/DataContext';
 import { instagramAdminApi } from '../../services/instagramAdminApi';
@@ -30,6 +36,19 @@ const MARCA = {
   web: 'www.montec.ar',
   horarios: 'Lun a Vie 10 a 18 hs · Sáb 10 a 14 hs'
 };
+
+const DIAS_SEMANA = [
+  { id: 1, label: 'L' },
+  { id: 2, label: 'M' },
+  { id: 3, label: 'X' },
+  { id: 4, label: 'J' },
+  { id: 5, label: 'V' },
+  { id: 6, label: 'S' },
+  { id: 0, label: 'D' }
+];
+
+const ARCHIVOS_IGNORADOS = /^(montec|logo|folleto|banner)\./i;
+const NOMBRE_GENERICO = /^(whatsapp image|img[_-]|pxl[_-]|dsc[_-]|screenshot|captura)/i;
 
 const PLANTILLAS_HISTORIA = [
   {
@@ -199,6 +218,18 @@ const PLANTILLAS_CARRUSEL = [
   }
 ];
 
+function inferirTituloDeArchivo(fileName) {
+  const base = String(fileName || '').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  if (!base || NOMBRE_GENERICO.test(base)) {
+    return 'Equipo listo en el taller';
+  }
+  return base.charAt(0).toUpperCase() + base.slice(1);
+}
+
+function construirCaptionTaller(titulo) {
+  return `${titulo}.\n\nOtro equipo que sale funcionando de nuestro taller en zona Constitución.\n\nConsultanos por WhatsApp al 223 544-4991 o presupuestá en www.montec.ar.\nMontes Carballo 943, Mar del Plata.\n\n#MarDelPlata #ServicioTecnicoMDP #ReparacionCelulares`;
+}
+
 function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -254,21 +285,18 @@ function drawBaseBackground(ctx, width, height) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
 
-  // Glow naranja superior derecho
   const glow1 = ctx.createRadialGradient(width * 0.86, height * 0.12, 10, width * 0.86, height * 0.12, width * 0.55);
   glow1.addColorStop(0, 'rgba(255, 102, 0, 0.24)');
   glow1.addColorStop(1, 'rgba(255, 102, 0, 0)');
   ctx.fillStyle = glow1;
   ctx.fillRect(0, 0, width, height);
 
-  // Glow inferior izquierdo
   const glow2 = ctx.createRadialGradient(width * 0.12, height * 0.88, 10, width * 0.12, height * 0.88, width * 0.45);
   glow2.addColorStop(0, 'rgba(255, 133, 51, 0.12)');
   glow2.addColorStop(1, 'rgba(255, 133, 51, 0)');
   ctx.fillStyle = glow2;
   ctx.fillRect(0, 0, width, height);
 
-  // Grilla técnica sutil
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
   ctx.lineWidth = 1;
   for (let x = 0; x <= width; x += 48) {
@@ -285,38 +313,32 @@ function drawBaseBackground(ctx, width, height) {
   }
 }
 
-function drawBrandHeader(ctx, logoImg, x, y, subtitulo = MARCA.handle) {
-  const size = 64;
-  ctx.save();
-  drawRoundedRect(ctx, x, y, size, size, 16);
-  ctx.clip();
-  if (logoImg) {
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(x, y, size, size);
-    drawCoverImage(ctx, logoImg, size, size); // draw at 0,0 via translate
-  }
-  ctx.restore();
-
+function drawLogoTile(ctx, logoImg, x, y, size = 64) {
   if (logoImg) {
     ctx.save();
-    drawRoundedRect(ctx, x, y, size, size, 16);
+    drawRoundedRect(ctx, x, y, size, size, Math.round(size * 0.24));
     ctx.clip();
     ctx.fillStyle = '#000000';
     ctx.fillRect(x, y, size, size);
     ctx.drawImage(logoImg, x, y, size, size);
     ctx.restore();
-    ctx.strokeStyle = 'rgba(255, 102, 0, 0.5)';
+    ctx.strokeStyle = 'rgba(255, 102, 0, 0.6)';
     ctx.lineWidth = 2;
-    drawRoundedRect(ctx, x, y, size, size, 16);
+    drawRoundedRect(ctx, x, y, size, size, Math.round(size * 0.24));
     ctx.stroke();
   } else {
     ctx.fillStyle = '#FF6600';
-    drawRoundedRect(ctx, x, y, size, size, 16);
+    drawRoundedRect(ctx, x, y, size, size, Math.round(size * 0.24));
     ctx.fill();
     ctx.fillStyle = '#111111';
-    ctx.font = '900 34px "Segoe UI", sans-serif';
-    ctx.fillText('M', x + 16, y + 44);
+    ctx.font = `900 ${Math.round(size * 0.52)}px "Segoe UI", sans-serif`;
+    ctx.fillText('M', x + size * 0.24, y + size * 0.7);
   }
+}
+
+function drawBrandHeader(ctx, logoImg, x, y, subtitulo = MARCA.handle) {
+  const size = 64;
+  drawLogoTile(ctx, logoImg, x, y, size);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '800 32px "Segoe UI", sans-serif';
@@ -333,10 +355,10 @@ function drawPill(ctx, text, x, y) {
   const tw = ctx.measureText(label).width;
   const padX = 26;
   const h = 50;
-  ctx.fillStyle = 'rgba(255, 102, 0, 0.15)';
+  ctx.fillStyle = 'rgba(255, 102, 0, 0.16)';
   drawRoundedRect(ctx, x, y, tw + padX * 2, h, 25);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 102, 0, 0.55)';
+  ctx.strokeStyle = 'rgba(255, 102, 0, 0.6)';
   ctx.lineWidth = 2;
   ctx.stroke();
 
@@ -345,34 +367,87 @@ function drawPill(ctx, text, x, y) {
   return h;
 }
 
-function renderCanvasDesign(canvas, { mode, storyData, photoImg, carouselSlide, slideIndex, slideTotal, logoImg }) {
-  const isStory = mode === 'story';
+/**
+ * visualStyle: 'clean' (foto limpia + logo discreto) | 'branded' (placa con título) | 'carousel'
+ * format: 'story' | 'post'
+ */
+function renderCanvasDesign(
+  canvas,
+  { format = 'story', visualStyle = 'clean', storyData, photoImg, carouselSlide, slideIndex, slideTotal, logoImg }
+) {
+  const isStory = format === 'story' && visualStyle !== 'carousel';
   const width = 1080;
   const height = isStory ? 1920 : 1350;
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
 
-  // 1) Modo con foto real del taller (para Story o Post)
-  if ((mode === 'story' || mode === 'post') && photoImg) {
+  // ESTILO 1: FOTO LIMPIA + SOLO SELLO MONTEC (discreto, sin texto encima de la foto)
+  if (visualStyle === 'clean' && photoImg) {
     drawCoverImage(ctx, photoImg, width, height);
 
-    // Gradiente de legibilidad
+    // Sombra muy suave solo en el borde superior e inferior para que se lea el sello
+    const topFade = ctx.createLinearGradient(0, 0, 0, isStory ? 340 : 200);
+    topFade.addColorStop(0, 'rgba(0, 0, 0, 0.48)');
+    topFade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = topFade;
+    ctx.fillRect(0, 0, width, isStory ? 340 : 200);
+
+    const botFade = ctx.createLinearGradient(0, height - (isStory ? 320 : 180), 0, height);
+    botFade.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    botFade.addColorStop(1, 'rgba(0, 0, 0, 0.62)');
+    ctx.fillStyle = botFade;
+    ctx.fillRect(0, height - (isStory ? 320 : 180), width, isStory ? 320 : 180);
+
+    // Sello compacto de marca arriba a la izquierda (cápsula oscura translúcida)
+    const topY = isStory ? 168 : 48;
+    const badgeX = 48;
+    ctx.fillStyle = 'rgba(17, 17, 17, 0.78)';
+    drawRoundedRect(ctx, badgeX, topY, 272, 74, 20);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 102, 0, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    drawLogoTile(ctx, logoImg, badgeX + 10, topY + 10, 54);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 26px "Segoe UI", sans-serif';
+    ctx.fillText(MARCA.nombre, badgeX + 78, topY + 38);
+    ctx.fillStyle = '#FF8533';
+    ctx.font = '600 18px "Segoe UI", sans-serif';
+    ctx.fillText(MARCA.handle, badgeX + 78, topY + 60);
+
+    // Pie discreto centrado abajo
+    const footY = isStory ? height - 185 : height - 54;
+    const footText = `${MARCA.web}  ·  WA ${MARCA.telefono}  ·  Montes Carballo 943`;
+    ctx.font = '600 22px "Segoe UI", sans-serif';
+    const fw = ctx.measureText(footText).width;
+    ctx.fillStyle = 'rgba(17, 17, 17, 0.68)';
+    drawRoundedRect(ctx, (width - fw - 44) / 2, footY - 30, fw + 44, 44, 22);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fillText(footText, (width - fw) / 2, footY);
+    return;
+  }
+
+  // ESTILO 2: FOTO CON PLACA DE TÍTULO
+  if (visualStyle === 'branded' && photoImg) {
+    drawCoverImage(ctx, photoImg, width, height);
+
     const overlay = ctx.createLinearGradient(0, 0, 0, height);
-    overlay.addColorStop(0, 'rgba(17, 17, 17, 0.80)');
-    overlay.addColorStop(0.28, 'rgba(17, 17, 17, 0.14)');
-    overlay.addColorStop(0.55, 'rgba(17, 17, 17, 0.28)');
+    overlay.addColorStop(0, 'rgba(17, 17, 17, 0.78)');
+    overlay.addColorStop(0.28, 'rgba(17, 17, 17, 0.12)');
+    overlay.addColorStop(0.56, 'rgba(17, 17, 17, 0.28)');
     overlay.addColorStop(1, 'rgba(17, 17, 17, 0.95)');
     ctx.fillStyle = overlay;
     ctx.fillRect(0, 0, width, height);
 
-    const topY = isStory ? 170 : 64;
-    const bottomPad = isStory ? 190 : 64;
-    drawBrandHeader(ctx, logoImg, 68, topY, MARCA.handle);
+    const topY = isStory ? 170 : 60;
+    const bottomPad = isStory ? 190 : 60;
+    drawBrandHeader(ctx, logoImg, 64, topY, MARCA.handle);
 
-    // Bloque inferior de texto
-    const maxW = width - 136;
-    ctx.font = `900 ${isStory ? 66 : 58}px "Segoe UI", sans-serif`;
+    const maxW = width - 128;
+    ctx.font = `900 ${isStory ? 64 : 56}px "Segoe UI", sans-serif`;
     const titleLines = wrapTextLines(ctx, storyData.titulo, maxW);
 
     ctx.font = `500 ${isStory ? 34 : 30}px "Segoe UI", sans-serif`;
@@ -381,28 +456,27 @@ function renderCanvasDesign(canvas, { mode, storyData, photoImg, carouselSlide, 
     const footerBarH = 74;
     const footerY = height - bottomPad - footerBarH;
     const bodyLineH = isStory ? 46 : 42;
-    const bodyStartY = footerY - 36 - bodyLines.length * bodyLineH;
-    const titleLineH = isStory ? 74 : 66;
-    const titleStartY = bodyStartY - 26 - titleLines.length * titleLineH;
-    const pillY = titleStartY - 72;
+    const bodyStartY = footerY - 34 - bodyLines.length * bodyLineH;
+    const titleLineH = isStory ? 72 : 64;
+    const titleStartY = bodyStartY - 24 - titleLines.length * titleLineH;
+    const pillY = titleStartY - 70;
 
-    drawPill(ctx, storyData.badge || 'TRABAJO EN TALLER', 68, pillY);
+    drawPill(ctx, storyData.badge || 'TRABAJO EN TALLER', 64, pillY);
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `900 ${isStory ? 66 : 58}px "Segoe UI", sans-serif`;
+    ctx.font = `900 ${isStory ? 64 : 56}px "Segoe UI", sans-serif`;
     titleLines.forEach((line, i) => {
-      ctx.fillText(line, 68, titleStartY + (i + 1) * titleLineH - 12);
+      ctx.fillText(line, 64, titleStartY + (i + 1) * titleLineH - 12);
     });
 
     ctx.fillStyle = '#E5E7EB';
     ctx.font = `500 ${isStory ? 34 : 30}px "Segoe UI", sans-serif`;
     bodyLines.forEach((line, i) => {
-      ctx.fillText(line, 68, bodyStartY + (i + 1) * bodyLineH - 8);
+      ctx.fillText(line, 64, bodyStartY + (i + 1) * bodyLineH - 8);
     });
 
-    // Barra inferior contacto
     ctx.fillStyle = 'rgba(17, 17, 17, 0.88)';
-    drawRoundedRect(ctx, 68, footerY, maxW, footerBarH, 18);
+    drawRoundedRect(ctx, 64, footerY, maxW, footerBarH, 18);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255, 102, 0, 0.55)';
     ctx.lineWidth = 2;
@@ -410,24 +484,47 @@ function renderCanvasDesign(canvas, { mode, storyData, photoImg, carouselSlide, 
 
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '600 24px "Segoe UI", sans-serif';
-    ctx.fillText(`📍 ${MARCA.direccion}`, 94, footerY + 46);
+    ctx.fillText(`📍 ${MARCA.direccion}`, 90, footerY + 46);
 
     ctx.fillStyle = '#FF8533';
     ctx.font = '800 25px "Segoe UI", sans-serif';
     const waText = `WA ${MARCA.telefono}`;
     const waW = ctx.measureText(waText).width;
-    ctx.fillText(waText, 68 + maxW - waW - 26, footerY + 46);
+    ctx.fillText(waText, 64 + maxW - waW - 26, footerY + 46);
     return;
   }
 
-  // 2) Fondo base Montec oscuro + naranja
+  // FONDO BASE MONTEC (para placas sin foto o carruseles)
   drawBaseBackground(ctx, width, height);
 
-  if (mode === 'story' || mode === 'post') {
+  if (visualStyle !== 'carousel') {
     const padX = 76;
     const maxW = width - padX * 2;
     const topY = isStory ? 180 : 72;
     drawBrandHeader(ctx, logoImg, padX, topY, MARCA.subtitulo);
+
+    if (visualStyle === 'clean' && !photoImg) {
+      // Estado vacío invitando a subir foto
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      drawRoundedRect(ctx, padX, height / 2 - 140, maxW, 280, 28);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,102,0,0.4)';
+      ctx.setLineDash([12, 10]);
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 38px "Segoe UI", sans-serif';
+      const msg = 'Subí una foto real del taller';
+      ctx.fillText(msg, (width - ctx.measureText(msg).width) / 2, height / 2 - 10);
+
+      ctx.fillStyle = '#A3A3A3';
+      ctx.font = '500 26px "Segoe UI", sans-serif';
+      const sub = 'Se mostrará limpia con solo el sello de Montec';
+      ctx.fillText(sub, (width - ctx.measureText(sub).width) / 2, height / 2 + 46);
+      return;
+    }
 
     let y = isStory ? 560 : 280;
     drawPill(ctx, storyData.badge || 'MONTEC MDP', padX, y);
@@ -443,7 +540,6 @@ function renderCanvasDesign(canvas, { mode, storyData, photoImg, carouselSlide, 
     });
     y += 34;
 
-    // Tarjeta de cuerpo
     ctx.font = `500 ${isStory ? 36 : 32}px "Segoe UI", sans-serif`;
     const bodyLines = wrapTextLines(ctx, storyData.cuerpo, maxW - 84);
     const bodyLH = isStory ? 52 : 46;
@@ -468,7 +564,6 @@ function renderCanvasDesign(canvas, { mode, storyData, photoImg, carouselSlide, 
       ctx.fillText(`📍 ${storyData.destacado}`, padX, y + 26);
     }
 
-    // Botón CTA inferior
     const btnY = isStory ? height - 300 : height - 195;
     const btnGrad = ctx.createLinearGradient(padX, btnY, padX + maxW, btnY);
     btnGrad.addColorStop(0, '#FF6600');
@@ -486,18 +581,16 @@ function renderCanvasDesign(canvas, { mode, storyData, photoImg, carouselSlide, 
     ctx.fillStyle = '#A3A3A3';
     ctx.font = '500 23px "Segoe UI", sans-serif';
     const subFooter = `${MARCA.handle} · ${MARCA.web}`;
-    const sfW = ctx.measureText(subFooter).width;
-    ctx.fillText(subFooter, (width - sfW) / 2, btnY + 136);
+    ctx.fillText(subFooter, (width - ctx.measureText(subFooter).width) / 2, btnY + 136);
     return;
   }
 
-  // 3) Modo Carrusel (1080x1350)
+  // ESTILO 3: CARRUSEL (1080x1350)
   const slide = carouselSlide || {};
   const padX = 72;
   const maxW = width - padX * 2;
   drawBrandHeader(ctx, logoImg, padX, 72, MARCA.handle);
 
-  // Dots de progreso arriba a la derecha
   let dotX = width - padX;
   for (let i = slideTotal - 1; i >= 0; i--) {
     const active = i === slideIndex;
@@ -513,24 +606,19 @@ function renderCanvasDesign(canvas, { mode, storyData, photoImg, carouselSlide, 
     let y = 390;
     drawPill(ctx, slide.badge || 'MONTEC TIPS', padX, y);
     y += 90;
-
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '900 72px "Segoe UI", sans-serif';
-    const lines = wrapTextLines(ctx, slide.titulo, maxW);
-    lines.forEach((line) => {
+    wrapTextLines(ctx, slide.titulo, maxW).forEach((line) => {
       ctx.fillText(line, padX, y + 62);
       y += 80;
     });
     y += 28;
-
     ctx.fillStyle = '#A3A3A3';
     ctx.font = '500 34px "Segoe UI", sans-serif';
-    const subLines = wrapTextLines(ctx, slide.subtitulo, maxW * 0.94);
-    subLines.forEach((line) => {
+    wrapTextLines(ctx, slide.subtitulo, maxW * 0.94).forEach((line) => {
       ctx.fillText(line, padX, y + 38);
       y += 48;
     });
-
     ctx.fillStyle = '#FF8533';
     ctx.font = '800 28px "Segoe UI", sans-serif';
     ctx.fillText('Deslizá para ver  →', padX, y + 72);
@@ -547,20 +635,16 @@ function renderCanvasDesign(canvas, { mode, storyData, photoImg, carouselSlide, 
     let y = boxY + 56;
     drawPill(ctx, slide.badge || 'MONTEC MAR DEL PLATA', padX + 52, y);
     y += 88;
-
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '900 58px "Segoe UI", sans-serif';
-    const lines = wrapTextLines(ctx, slide.titulo, maxW - 104);
-    lines.forEach((line) => {
+    wrapTextLines(ctx, slide.titulo, maxW - 104).forEach((line) => {
       ctx.fillText(line, padX + 52, y + 54);
       y += 68;
     });
     y += 22;
-
     ctx.fillStyle = '#A3A3A3';
     ctx.font = '500 32px "Segoe UI", sans-serif';
-    const tLines = wrapTextLines(ctx, slide.texto, maxW - 104);
-    tLines.forEach((line) => {
+    wrapTextLines(ctx, slide.texto, maxW - 104).forEach((line) => {
       ctx.fillText(line, padX + 52, y + 36);
       y += 46;
     });
@@ -576,47 +660,37 @@ function renderCanvasDesign(canvas, { mode, storyData, photoImg, carouselSlide, 
     ctx.fillStyle = '#111111';
     ctx.font = '900 30px "Segoe UI", sans-serif';
     const act = slide.accion || `WhatsApp: ${MARCA.telefono}`;
-    const actW = ctx.measureText(act).width;
-    ctx.fillText(act, padX + (maxW - actW) / 2, btnY + 54);
+    ctx.fillText(act, padX + (maxW - ctx.measureText(act).width) / 2, btnY + 54);
 
     ctx.fillStyle = '#A3A3A3';
     ctx.font = '500 23px "Segoe UI", sans-serif';
     const loc = `${MARCA.direccion} · ${MARCA.horarios}`;
-    const locW = ctx.measureText(loc).width;
-    ctx.fillText(loc, padX + (maxW - locW) / 2, btnY + 132);
+    ctx.fillText(loc, padX + (maxW - ctx.measureText(loc).width) / 2, btnY + 132);
   } else {
     let y = 360;
     ctx.fillStyle = 'rgba(255, 102, 0, 0.25)';
     ctx.font = '900 116px "Segoe UI", sans-serif';
     ctx.fillText(slide.numero || `0${slideIndex}`, padX, y + 84);
     y += 108;
-
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '800 58px "Segoe UI", sans-serif';
-    const lines = wrapTextLines(ctx, slide.titulo, maxW);
-    lines.forEach((line) => {
+    wrapTextLines(ctx, slide.titulo, maxW).forEach((line) => {
       ctx.fillText(line, padX, y + 54);
       y += 68;
     });
     y += 30;
-
     ctx.font = '500 34px "Segoe UI", sans-serif';
     const tLines = wrapTextLines(ctx, slide.texto, maxW - 84);
     const cardH = Math.max(170, tLines.length * 50 + 76);
-
     ctx.fillStyle = '#1C1C1E';
     drawRoundedRect(ctx, padX, y, maxW, cardH, 20);
     ctx.fill();
     ctx.fillStyle = '#FF6600';
     ctx.fillRect(padX, y, 8, cardH);
-
     ctx.fillStyle = '#F5F5F5';
-    tLines.forEach((line, i) => {
-      ctx.fillText(line, padX + 44, y + 68 + i * 50);
-    });
+    tLines.forEach((line, i) => ctx.fillText(line, padX + 44, y + 68 + i * 50));
   }
 
-  // Footer carrusel
   const fY = height - 92;
   ctx.strokeStyle = 'rgba(255,255,255,0.14)';
   ctx.lineWidth = 1;
@@ -632,8 +706,21 @@ function renderCanvasDesign(canvas, { mode, storyData, photoImg, carouselSlide, 
   const wa = `WhatsApp ${MARCA.telefono}`;
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 22px "Segoe UI", sans-serif';
-  const waW = ctx.measureText(wa).width;
-  ctx.fillText(wa, width - padX - waW, fY + 10);
+  ctx.fillText(wa, width - padX - ctx.measureText(wa).width, fY + 10);
+}
+
+function leerImagenDesdeArchivo(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`No se pudo leer ${file.name}`));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error(`Imagen inválida: ${file.name}`));
+      img.onload = () => resolve(img);
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export default function InstagramAdminTab() {
@@ -642,11 +729,27 @@ export default function InstagramAdminTab() {
 
   const [status, setStatus] = useState(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
-  const [publishing, setPublishing] = useState(false);
+  const [busyAction, setBusyAction] = useState('');
   const [feedback, setFeedback] = useState(null);
 
-  // Modo: 'story' | 'post' | 'carousel'
-  const [mode, setMode] = useState('story');
+  // Autopiloto 24/7
+  const [config, setConfig] = useState({
+    enabled: false,
+    postDays: [1, 3, 5],
+    postTime: '11:00',
+    storyDays: [1, 2, 3, 4, 5, 6],
+    storyTime: '10:15'
+  });
+
+  // Carga masiva a la cola
+  const [bulkTarget, setBulkTarget] = useState('post'); // 'post' | 'story' | 'both'
+  const [bulkStyle, setBulkStyle] = useState('clean'); // 'clean' | 'branded'
+  const [bulkProgress, setBulkProgress] = useState('');
+  const bulkInputRef = useRef(null);
+
+  // Editor individual
+  const [visualStyle, setVisualStyle] = useState('branded'); // 'clean' | 'branded' | 'carousel'
+  const [format, setFormat] = useState('story'); // 'story' | 'post'
   const [storyData, setStoryData] = useState({
     badge: PLANTILLAS_HISTORIA[0].badge,
     titulo: PLANTILLAS_HISTORIA[0].titulo,
@@ -654,9 +757,7 @@ export default function InstagramAdminTab() {
     destacado: PLANTILLAS_HISTORIA[0].destacado,
     cta: PLANTILLAS_HISTORIA[0].cta
   });
-  const [caption, setCaption] = useState(
-    'Otro trabajo realizado en nuestro taller en Mar del Plata.\n\nSi necesitás reparar tu celular, notebook o PC, escribinos por WhatsApp al 223 544-4991.\n\nMontes Carballo 943 (a metros del ex Sobremonte).\n\n#MarDelPlata #ServicioTecnicoMDP #ReparacionCelulares'
-  );
+  const [caption, setCaption] = useState(construirCaptionTaller('Otro trabajo listo en nuestro taller'));
   const [photoImg, setPhotoImg] = useState(null);
   const [photoName, setPhotoName] = useState('');
 
@@ -676,8 +777,17 @@ export default function InstagramAdminTab() {
     try {
       const res = await instagramAdminApi.getStatus();
       setStatus(res);
+      if (res.config) {
+        setConfig({
+          enabled: Boolean(res.config.enabled),
+          postDays: res.config.postDays || [1, 3, 5],
+          postTime: res.config.postTime || '11:00',
+          storyDays: res.config.storyDays || [1, 2, 3, 4, 5, 6],
+          storyTime: res.config.storyTime || '10:15'
+        });
+      }
     } catch (err) {
-      setStatus({ connected: false, error: err.message });
+      setStatus({ connected: false, error: err.message, queue: [], history: [], recentMedia: [] });
     } finally {
       setLoadingStatus(false);
     }
@@ -691,12 +801,13 @@ export default function InstagramAdminTab() {
     img.src = '/montec-logo-ig.jpeg';
   }, [cargarEstado]);
 
-  // Redibujar vista previa en tiempo real
+  // Redibujar vista previa
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     renderCanvasDesign(canvas, {
-      mode,
+      format,
+      visualStyle,
       storyData,
       photoImg,
       carouselSlide: carouselSlides[activeSlideIdx],
@@ -704,69 +815,139 @@ export default function InstagramAdminTab() {
       slideTotal: carouselSlides.length,
       logoImg
     });
-  }, [mode, storyData, photoImg, carouselSlides, activeSlideIdx, logoImg]);
+  }, [format, visualStyle, storyData, photoImg, carouselSlides, activeSlideIdx, logoImg]);
 
-  const handlePhotoUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        setPhotoImg(img);
-        setPhotoName(file.name);
-        const cleanBase = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-        const isGeneric = /^(whatsapp image|img|pxl|dsc|screenshot|captura)/i.test(cleanBase);
-        if (cleanBase && !isGeneric) {
-          const niceTitle = cleanBase.charAt(0).toUpperCase() + cleanBase.slice(1);
-          setStoryData((prev) => ({
-            ...prev,
-            badge: 'TRABAJO EN TALLER',
-            titulo: niceTitle,
-            cuerpo: 'Reparación cuidada, prueba completa y garantía real en Montec.'
-          }));
-          setCaption(
-            `${niceTitle}.\n\nOtro equipo que sale funcionando de nuestro taller en zona Constitución.\n\nConsultanos por WhatsApp al 223 544-4991 o presupuestá en www.montec.ar.\nMontes Carballo 943, Mar del Plata.\n\n#MarDelPlata #ServicioTecnicoMDP #ReparacionCelulares`
-          );
-        }
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const aplicarPlantillaHistoria = (tpl) => {
-    setPhotoImg(null);
-    setPhotoName('');
-    setStoryData({
-      badge: tpl.badge,
-      titulo: tpl.titulo,
-      cuerpo: tpl.cuerpo,
-      destacado: tpl.destacado,
-      cta: tpl.cta
+  const toggleDay = (field, dayId) => {
+    setConfig((prev) => {
+      const list = prev[field] || [];
+      const next = list.includes(dayId) ? list.filter((d) => d !== dayId) : [...list, dayId].sort();
+      return { ...prev, [field]: next };
     });
   };
 
-  const aplicarPlantillaCarrusel = (tpl) => {
-    setCarouselSlides(tpl.slides.map((s) => ({ ...s })));
-    setCarouselCaption(tpl.caption);
-    setActiveSlideIdx(0);
+  const handleGuardarConfig = async (overrideEnabled) => {
+    const payload =
+      typeof overrideEnabled === 'boolean' ? { ...config, enabled: overrideEnabled } : config;
+    setBusyAction('config');
+    setFeedback(null);
+    try {
+      const res = await instagramAdminApi.saveConfig(payload);
+      setConfig(res.config);
+      setFeedback({
+        type: 'success',
+        message: res.config.enabled
+          ? '✅ Autopiloto ACTIVADO en Railway. Publicará automáticamente en los horarios elegidos.'
+          : '⏸️ Autopiloto pausado y horarios guardados.'
+      });
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setBusyAction('');
+    }
   };
 
-  const updateActiveSlide = (field, value) => {
-    setCarouselSlides((prev) =>
-      prev.map((slide, idx) => (idx === activeSlideIdx ? { ...slide, [field]: value } : slide))
+  // Subida masiva de fotos desde la carpeta (ej. C:\Users\mi\Desktop\Montec-IG)
+  const handleBulkUpload = async (e) => {
+    const files = Array.from(e.target.files || []).filter(
+      (f) => f.type.startsWith('image/') && !ARCHIVOS_IGNORADOS.test(f.name)
     );
+    e.target.value = '';
+    if (files.length === 0) {
+      setFeedback({
+        type: 'error',
+        message: 'No se seleccionaron fotos válidas (se ignoran automáticamente logo/montec/folleto).'
+      });
+      return;
+    }
+
+    setBusyAction('bulk');
+    setFeedback(null);
+    const offscreen = document.createElement('canvas');
+    const targets = bulkTarget === 'both' ? ['post', 'story'] : [bulkTarget];
+    const totalJobs = files.length * targets.length;
+    let done = 0;
+    let errors = 0;
+
+    for (const file of files) {
+      try {
+        const img = await leerImagenDesdeArchivo(file);
+        const titulo = inferirTituloDeArchivo(file.name);
+        const captionAuto = construirCaptionTaller(titulo);
+        const datos = {
+          badge: 'TRABAJO EN TALLER',
+          titulo,
+          cuerpo: 'Reparación cuidada, prueba completa y garantía real en Montec.',
+          destacado: MARCA.direccion,
+          cta: `WhatsApp: ${MARCA.telefono}`
+        };
+
+        for (const t of targets) {
+          done++;
+          setBulkProgress(`Procesando y encolando ${done} de ${totalJobs}: ${file.name} (${t})...`);
+          renderCanvasDesign(offscreen, {
+            format: t,
+            visualStyle: bulkStyle,
+            storyData: datos,
+            photoImg: img,
+            logoImg
+          });
+          const dataUrl = offscreen.toDataURL('image/jpeg', 0.92);
+          await instagramAdminApi.enqueue({
+            type: t,
+            imagesBase64: [dataUrl],
+            caption: t === 'story' ? '' : captionAuto,
+            title: titulo
+          });
+        }
+      } catch (err) {
+        console.error('Error en carga masiva:', file.name, err);
+        errors++;
+      }
+    }
+
+    setBulkProgress('');
+    setBusyAction('');
+    await cargarEstado();
+    setFeedback({
+      type: errors === 0 ? 'success' : 'error',
+      message:
+        errors === 0
+          ? `✅ ¡Listo! Se agregaron ${done} publicaciones a tu Cola Automática.`
+          : `Se procesaron ${done - errors} publicaciones y fallaron ${errors}. Revisá el log.`
+    });
+  };
+
+  const handlePhotoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const img = await leerImagenDesdeArchivo(file);
+      setPhotoImg(img);
+      setPhotoName(file.name);
+      const titulo = inferirTituloDeArchivo(file.name);
+      setStoryData((prev) => ({
+        ...prev,
+        badge: 'TRABAJO EN TALLER',
+        titulo,
+        cuerpo: 'Reparación cuidada, prueba completa y garantía real en Montec.'
+      }));
+      setCaption(construirCaptionTaller(titulo));
+      if (visualStyle === 'carousel') setVisualStyle('clean');
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    }
   };
 
   const exportarImagenesBase64 = () => {
-    if (mode !== 'carousel') {
-      return [canvasRef.current.toDataURL('image/png')];
+    if (visualStyle !== 'carousel') {
+      return [canvasRef.current.toDataURL('image/jpeg', 0.92)];
     }
     const offscreen = document.createElement('canvas');
     return carouselSlides.map((slide, idx) => {
       renderCanvasDesign(offscreen, {
-        mode: 'carousel',
+        format: 'post',
+        visualStyle: 'carousel',
         storyData,
         photoImg: null,
         carouselSlide: slide,
@@ -774,52 +955,79 @@ export default function InstagramAdminTab() {
         slideTotal: carouselSlides.length,
         logoImg
       });
-      return offscreen.toDataURL('image/png');
+      return offscreen.toDataURL('image/jpeg', 0.92);
     });
   };
 
   const handleDescargar = () => {
     const imgs = exportarImagenesBase64();
+    const tipo = visualStyle === 'carousel' ? 'carrusel' : format;
     imgs.forEach((dataUrl, i) => {
       const a = document.createElement('a');
       a.href = dataUrl;
-      a.download = `montec_${mode}${imgs.length > 1 ? `_placa_${i + 1}` : ''}.png`;
+      a.download = `montec_${tipo}${imgs.length > 1 ? `_placa_${i + 1}` : ''}.jpg`;
       a.click();
     });
   };
 
-  const handlePublicar = async () => {
-    const tipoLabel =
-      mode === 'story' ? 'Historia' : mode === 'carousel' ? `Carrusel (${carouselSlides.length} placas)` : 'Post de Feed';
-    if (!window.confirm(`¿Publicar ahora este ${tipoLabel} en @montec.arg?`)) return;
+  const handleEnviarEditor = async (publishNow) => {
+    if (visualStyle === 'clean' && !photoImg) {
+      setFeedback({ type: 'error', message: 'Subí una foto real primero para usar el estilo "Foto limpia".' });
+      return;
+    }
+    const type = visualStyle === 'carousel' ? 'carousel' : format;
+    const title = visualStyle === 'carousel' ? carouselSlides[0]?.titulo || 'Carrusel Montec' : storyData.titulo;
+    const captionFinal = type === 'story' ? '' : type === 'carousel' ? carouselCaption : caption;
 
-    setPublishing(true);
+    if (publishNow) {
+      const label = type === 'story' ? 'Historia' : type === 'carousel' ? `Carrusel (${carouselSlides.length} placas)` : 'Post';
+      if (!window.confirm(`¿Publicar ahora este ${label} en @montec.arg?`)) return;
+    }
+
+    setBusyAction(publishNow ? 'publish' : 'enqueue');
     setFeedback(null);
     try {
       const imagesBase64 = exportarImagenesBase64();
-      const tituloRegistro =
-        mode === 'carousel' ? carouselSlides[0]?.titulo || 'Carrusel Montec' : storyData.titulo;
-      const captionFinal = mode === 'story' ? '' : mode === 'carousel' ? carouselCaption : caption;
-
-      const res = await instagramAdminApi.publish({
-        type: mode,
-        imagesBase64,
-        caption: captionFinal,
-        title: tituloRegistro
-      });
-
-      setFeedback({
-        type: 'success',
-        message: `¡Publicado en @montec.arg! (Media ID: ${res.mediaId})`
-      });
+      if (publishNow) {
+        const res = await instagramAdminApi.publish({ type, imagesBase64, caption: captionFinal, title });
+        setFeedback({ type: 'success', message: `🚀 ¡Publicado en @montec.arg! (Media ID: ${res.mediaId})` });
+      } else {
+        await instagramAdminApi.enqueue({ type, imagesBase64, caption: captionFinal, title });
+        setFeedback({ type: 'success', message: `📅 Agregado a la Cola Automática: "${title}".` });
+      }
       await cargarEstado();
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: err.message || 'Error al publicar en Instagram.'
-      });
+      setFeedback({ type: 'error', message: err.message });
     } finally {
-      setPublishing(false);
+      setBusyAction('');
+    }
+  };
+
+  const handlePublishQueued = async (item) => {
+    if (!window.confirm(`¿Publicar ahora "${item.title}" en @montec.arg?`)) return;
+    setBusyAction(`pub_${item.id}`);
+    setFeedback(null);
+    try {
+      const res = await instagramAdminApi.publishQueuedNow(item.id);
+      setFeedback({ type: 'success', message: `🚀 ¡Publicado "${item.title}"! (Media ID: ${res.mediaId})` });
+      await cargarEstado();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+      await cargarEstado();
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleDeleteQueued = async (item) => {
+    setBusyAction(`del_${item.id}`);
+    try {
+      await instagramAdminApi.removeFromQueue(item.id);
+      await cargarEstado();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setBusyAction('');
     }
   };
 
@@ -833,18 +1041,22 @@ export default function InstagramAdminTab() {
     isLight ? 'text-zinc-600' : 'text-zinc-400'
   }`;
 
+  const queue = status?.queue || [];
+  const pendingPosts = queue.filter((q) => q.status === 'pending' && q.type !== 'story').length;
+  const pendingStories = queue.filter((q) => q.status === 'pending' && q.type === 'story').length;
   const currentSlide = carouselSlides[activeSlideIdx] || {};
+  const isPreviewStory = format === 'story' && visualStyle !== 'carousel';
 
   return (
     <div className="space-y-6">
-      {/* HEADER + ESTADO DE CONEXIÓN */}
+      {/* 1. HEADER DE ESTADO */}
       <div className={`rounded-2xl border p-5 flex flex-wrap items-center justify-between gap-4 ${cardBg}`}>
         <div className="flex items-center gap-3.5">
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 via-pink-500 to-purple-600 flex items-center justify-center text-white shadow-lg">
             <Instagram className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-lg font-bold flex items-center gap-2">
+            <h2 className="text-lg font-bold flex flex-wrap items-center gap-2">
               Instagram Studio · @montec.arg
               {status?.connected && (
                 <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
@@ -859,28 +1071,33 @@ export default function InstagramAdminTab() {
             </h2>
             <p className={`text-xs ${isLight ? 'text-zinc-600' : 'text-zinc-400'}`}>
               {status?.connected
-                ? `${status.profile?.name || 'MONTEC'} · ${status.profile?.followers_count ?? 0} seguidores · ${status.profile?.media_count ?? 0} publicaciones`
+                ? `${status.profile?.followers_count ?? 0} seguidores · ${status.profile?.media_count ?? 0} publicaciones · ${pendingPosts} posts y ${pendingStories} historias en cola`
                 : status?.error || 'Verificando conexión con Meta Graph API...'}
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={cargarEstado}
-          disabled={loadingStatus}
-          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
-            isLight
-              ? 'border-zinc-300 hover:bg-zinc-100 text-zinc-700'
-              : 'border-zinc-700 hover:bg-zinc-800 text-zinc-200'
-          }`}
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loadingStatus ? 'animate-spin' : ''}`} />
-          Actualizar estado
-        </button>
+        <div className="flex items-center gap-3">
+          {status?.serverTimeAR && (
+            <span className="text-xs text-zinc-400 hidden sm:inline">🕒 {status.serverTimeAR}</span>
+          )}
+          <button
+            type="button"
+            onClick={cargarEstado}
+            disabled={loadingStatus}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
+              isLight
+                ? 'border-zinc-300 hover:bg-zinc-100 text-zinc-700'
+                : 'border-zinc-700 hover:bg-zinc-800 text-zinc-200'
+            }`}
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingStatus ? 'animate-spin' : ''}`} />
+            Actualizar
+          </button>
+        </div>
       </div>
 
-      {/* ALERTA DE RESULTADO */}
+      {/* ALERTA */}
       {feedback && (
         <div
           className={`rounded-xl border px-4 py-3 text-sm font-medium flex items-center gap-2.5 ${
@@ -898,26 +1115,271 @@ export default function InstagramAdminTab() {
         </div>
       )}
 
-      {/* EDITOR + VISTA PREVIA EN VIVO */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* COLUMNA IZQUIERDA: CONTROLES Y EDITOR */}
-        <div className={`lg:col-span-7 rounded-2xl border p-5 space-y-5 ${cardBg}`}>
-          {/* SELECTOR DE FORMATO */}
+      {/* 2. AUTOPILOTO 24/7 + CARGA MASIVA */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* AUTOPILOTO */}
+        <div className={`lg:col-span-6 rounded-2xl border p-5 space-y-4 ${cardBg}`}>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <Power className={`w-4 h-4 ${config.enabled ? 'text-emerald-400' : 'text-zinc-400'}`} />
+                Autopiloto 24/7 (Railway)
+              </h3>
+              <p className="text-xs text-zinc-400">
+                Publica solo desde la cola en los horarios elegidos, aunque tu PC esté apagada.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busyAction === 'config'}
+              onClick={() => handleGuardarConfig(!config.enabled)}
+              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition shrink-0 ${
+                config.enabled
+                  ? 'bg-emerald-500 hover:bg-emerald-600 text-zinc-950'
+                  : 'bg-zinc-700 hover:bg-zinc-600 text-white'
+              }`}
+            >
+              {config.enabled ? 'ACTIVO (ON)' : 'PAUSADO (OFF)'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+            {/* Posts */}
+            <div className="space-y-2">
+              <span className="text-xs font-semibold text-zinc-300">Posts / Carruseles</span>
+              <div className="flex gap-1">
+                {DIAS_SEMANA.map((d) => {
+                  const on = config.postDays.includes(d.id);
+                  return (
+                    <button
+                      key={`p_${d.id}`}
+                      type="button"
+                      onClick={() => toggleDay('postDays', d.id)}
+                      className={`w-8 h-8 rounded-lg text-xs font-bold border transition ${
+                        on
+                          ? 'bg-orange-500 border-orange-500 text-zinc-950'
+                          : 'border-zinc-700 text-zinc-400 hover:bg-zinc-800'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                type="time"
+                value={config.postTime}
+                onChange={(e) => setConfig({ ...config, postTime: e.target.value })}
+                className={inputCls}
+              />
+            </div>
+
+            {/* Historias */}
+            <div className="space-y-2">
+              <span className="text-xs font-semibold text-zinc-300">Historias</span>
+              <div className="flex gap-1">
+                {DIAS_SEMANA.map((d) => {
+                  const on = config.storyDays.includes(d.id);
+                  return (
+                    <button
+                      key={`s_${d.id}`}
+                      type="button"
+                      onClick={() => toggleDay('storyDays', d.id)}
+                      className={`w-8 h-8 rounded-lg text-xs font-bold border transition ${
+                        on
+                          ? 'bg-pink-500 border-pink-500 text-white'
+                          : 'border-zinc-700 text-zinc-400 hover:bg-zinc-800'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                type="time"
+                value={config.storyTime}
+                onChange={(e) => setConfig({ ...config, storyTime: e.target.value })}
+                className={inputCls}
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={busyAction === 'config'}
+            onClick={() => handleGuardarConfig()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-orange-500/40 bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 text-xs font-bold transition"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {busyAction === 'config' ? 'Guardando...' : 'Guardar horarios'}
+          </button>
+        </div>
+
+        {/* CARGA MASIVA */}
+        <div className={`lg:col-span-6 rounded-2xl border p-5 space-y-4 ${cardBg}`}>
           <div>
-            <span className={labelCls}>1. Elegí el formato a publicar</span>
+            <h3 className="text-sm font-bold flex items-center gap-2">
+              <FolderUp className="w-4 h-4 text-orange-400" />
+              Cargar varias fotos de golpe a la Cola
+            </h3>
+            <p className="text-xs text-zinc-400">
+              Abrí tu carpeta <code>Montec-IG</code>, seleccioná todas las fotos juntas y el sistema las diseña y encola automáticamente (ignora <code>montec.jpeg</code> y <code>folleto.png</code>).
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls}>Enviar como</label>
+              <select
+                value={bulkTarget}
+                onChange={(e) => setBulkTarget(e.target.value)}
+                className={inputCls}
+              >
+                <option value="post">Solo Post (Feed)</option>
+                <option value="story">Solo Historia</option>
+                <option value="both">Ambos (Post + Historia)</option>
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Estilo visual</label>
+              <select
+                value={bulkStyle}
+                onChange={(e) => setBulkStyle(e.target.value)}
+                className={inputCls}
+              >
+                <option value="clean">Foto limpia + solo logo Montec</option>
+                <option value="branded">Placa con título automático</option>
+              </select>
+            </div>
+          </div>
+
+          <input
+            ref={bulkInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={handleBulkUpload}
+            className="hidden"
+          />
+
+          <button
+            type="button"
+            disabled={busyAction === 'bulk'}
+            onClick={() => bulkInputRef.current?.click()}
+            className="w-full py-3.5 px-4 rounded-xl border-2 border-dashed border-orange-500/50 hover:border-orange-400 bg-orange-500/10 hover:bg-orange-500/15 text-orange-300 font-bold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
+          >
+            <Upload className="w-4 h-4" />
+            {busyAction === 'bulk' ? bulkProgress || 'Procesando...' : 'Seleccionar varias fotos y encolar'}
+          </button>
+        </div>
+      </div>
+
+      {/* 3. COLA AUTOMÁTICA (PENDIENTES) */}
+      <div className={`rounded-2xl border p-5 space-y-3 ${cardBg}`}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold flex items-center gap-2">
+            <ListChecks className="w-4 h-4 text-orange-400" />
+            Cola Automática ({queue.length} en espera)
+          </h3>
+          <span className="text-xs text-zinc-400">
+            Se publican en orden de llegada cuando llega el horario del autopiloto.
+          </span>
+        </div>
+
+        {queue.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {queue.map((item) => (
+              <div
+                key={item.id}
+                className={`rounded-xl border overflow-hidden flex flex-col ${
+                  item.status === 'failed'
+                    ? 'border-rose-500/50 bg-rose-950/20'
+                    : isLight
+                    ? 'border-zinc-200 bg-zinc-50'
+                    : 'border-zinc-800 bg-zinc-950/70'
+                }`}
+              >
+                {item.previewUrl && (
+                  <img
+                    src={item.previewUrl}
+                    alt={item.title}
+                    className="w-full h-44 object-cover bg-black"
+                  />
+                )}
+                <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <span
+                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
+                          item.type === 'story'
+                            ? 'bg-pink-500/20 text-pink-300'
+                            : item.type === 'carousel'
+                            ? 'bg-sky-500/20 text-sky-300'
+                            : 'bg-orange-500/20 text-orange-300'
+                        }`}
+                      >
+                        {item.type} {item.slidesCount > 1 ? `(${item.slidesCount})` : ''}
+                      </span>
+                      {item.status === 'failed' && (
+                        <span className="text-[10px] font-bold text-rose-400">ERROR</span>
+                      )}
+                    </div>
+                    <p className="text-xs font-bold line-clamp-2">{item.title}</p>
+                    {item.errorMessage && (
+                      <p className="text-[10px] text-rose-400 mt-1 line-clamp-2">{item.errorMessage}</p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 pt-2">
+                    <button
+                      type="button"
+                      disabled={busyAction !== ''}
+                      onClick={() => handlePublishQueued(item)}
+                      className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-zinc-950 text-[11px] font-extrabold disabled:opacity-50"
+                    >
+                      <Play className="w-3 h-3" />
+                      {busyAction === `pub_${item.id}` ? 'Subiendo...' : 'Publicar ya'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction !== ''}
+                      onClick={() => handleDeleteQueued(item)}
+                      className="p-1.5 rounded-lg border border-zinc-700 hover:bg-rose-500/20 hover:border-rose-500/40 text-zinc-400 hover:text-rose-300"
+                      title="Quitar de la cola"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-zinc-400 py-2">
+            La cola está vacía. Usá <strong>“Seleccionar varias fotos y encolar”</strong> arriba o creá una pieza en el editor de abajo.
+          </p>
+        )}
+      </div>
+
+      {/* 4. EDITOR INDIVIDUAL + VISTA PREVIA EN VIVO */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className={`lg:col-span-7 rounded-2xl border p-5 space-y-5 ${cardBg}`}>
+          <div>
+            <span className={labelCls}>Editor individual · Elegí estilo visual</span>
             <div className="grid grid-cols-3 gap-2.5">
               {[
-                { id: 'story', label: 'Historia', sub: '1080×1920', icon: Smartphone },
-                { id: 'post', label: 'Post / Foto', sub: '1080×1350', icon: ImageIcon },
+                { id: 'clean', label: 'Foto limpia', sub: 'Solo logo Montec', icon: ImageIcon },
+                { id: 'branded', label: 'Placa con título', sub: 'Con texto y CTA', icon: Sparkles },
                 { id: 'carousel', label: 'Carrusel (5)', sub: '1080×1350', icon: Layers }
               ].map((opt) => {
                 const Icon = opt.icon;
-                const active = mode === opt.id;
+                const active = visualStyle === opt.id;
                 return (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setMode(opt.id)}
+                    onClick={() => setVisualStyle(opt.id)}
                     className={`flex flex-col items-center justify-center gap-1 p-3 rounded-xl border text-center transition ${
                       active
                         ? 'bg-orange-500/15 border-orange-500 text-orange-400'
@@ -935,11 +1397,36 @@ export default function InstagramAdminTab() {
             </div>
           </div>
 
-          {/* SUBIR FOTO DEL TALLER O PLANTILLAS RÁPIDAS */}
-          {mode !== 'carousel' ? (
+          {visualStyle !== 'carousel' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFormat('story')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border ${
+                  format === 'story'
+                    ? 'bg-pink-500/20 border-pink-500 text-pink-300'
+                    : 'border-zinc-700 text-zinc-400'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" /> Historia (1080×1920)
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormat('post')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border ${
+                  format === 'post'
+                    ? 'bg-orange-500/20 border-orange-500 text-orange-300'
+                    : 'border-zinc-700 text-zinc-400'
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" /> Post Feed (1080×1350)
+              </button>
+            </div>
+          )}
+
+          {visualStyle !== 'carousel' ? (
             <>
               <div className="space-y-2.5">
-                <span className={labelCls}>2. Foto del taller (opcional) o plantilla rápida</span>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     ref={fileInputRef}
@@ -954,7 +1441,7 @@ export default function InstagramAdminTab() {
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-zinc-950 font-bold text-xs transition"
                   >
                     <Upload className="w-4 h-4" />
-                    {photoImg ? 'Cambiar foto del taller' : 'Subir foto del taller'}
+                    {photoImg ? 'Cambiar foto' : 'Subir foto del taller'}
                   </button>
                   {photoImg && (
                     <button
@@ -965,85 +1452,82 @@ export default function InstagramAdminTab() {
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-700 hover:bg-zinc-800 text-xs text-zinc-300"
                     >
-                      <Trash2 className="w-3.5 h-3.5" /> Quitar foto ({photoName})
+                      <Trash2 className="w-3.5 h-3.5" /> Quitar ({photoName})
                     </button>
                   )}
                 </div>
 
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {PLANTILLAS_HISTORIA.map((tpl) => (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => aplicarPlantillaHistoria(tpl)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border transition ${
-                        isLight
-                          ? 'border-zinc-200 hover:border-orange-400 bg-zinc-50 text-zinc-700'
-                          : 'border-zinc-800 hover:border-orange-500/60 bg-zinc-950 text-zinc-300'
-                      }`}
-                    >
-                      <Sparkles className="w-3 h-3 text-orange-400" />
-                      {tpl.nombre}
-                    </button>
-                  ))}
-                </div>
+                {visualStyle === 'branded' && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {PLANTILLAS_HISTORIA.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => {
+                          setPhotoImg(null);
+                          setPhotoName('');
+                          setStoryData({
+                            badge: tpl.badge,
+                            titulo: tpl.titulo,
+                            cuerpo: tpl.cuerpo,
+                            destacado: tpl.destacado,
+                            cta: tpl.cta
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-zinc-800 hover:border-orange-500/60 bg-zinc-950 text-zinc-300"
+                      >
+                        <Sparkles className="w-3 h-3 text-orange-400" />
+                        {tpl.nombre}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              {/* CAMPOS EDITABLES */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className={labelCls}>Etiqueta superior (Badge)</label>
-                  <input
-                    type="text"
-                    value={storyData.badge}
-                    onChange={(e) => setStoryData({ ...storyData, badge: e.target.value })}
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>Botón / Llamado a la acción</label>
-                  <input
-                    type="text"
-                    value={storyData.cta}
-                    onChange={(e) => setStoryData({ ...storyData, cta: e.target.value })}
-                    className={inputCls}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className={labelCls}>Título principal en la placa</label>
-                <input
-                  type="text"
-                  value={storyData.titulo}
-                  onChange={(e) => setStoryData({ ...storyData, titulo: e.target.value })}
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className={labelCls}>Texto / Bajada en la placa</label>
-                <textarea
-                  rows={2}
-                  value={storyData.cuerpo}
-                  onChange={(e) => setStoryData({ ...storyData, cuerpo: e.target.value })}
-                  className={inputCls}
-                />
-              </div>
-
-              {!photoImg && (
-                <div>
-                  <label className={labelCls}>Dato destacado (ubicación / horario)</label>
-                  <input
-                    type="text"
-                    value={storyData.destacado}
-                    onChange={(e) => setStoryData({ ...storyData, destacado: e.target.value })}
-                    className={inputCls}
-                  />
-                </div>
+              {visualStyle === 'branded' && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className={labelCls}>Etiqueta (Badge)</label>
+                      <input
+                        type="text"
+                        value={storyData.badge}
+                        onChange={(e) => setStoryData({ ...storyData, badge: e.target.value })}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Llamado a la acción</label>
+                      <input
+                        type="text"
+                        value={storyData.cta}
+                        onChange={(e) => setStoryData({ ...storyData, cta: e.target.value })}
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Título en la placa</label>
+                    <input
+                      type="text"
+                      value={storyData.titulo}
+                      onChange={(e) => setStoryData({ ...storyData, titulo: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Texto / Bajada</label>
+                    <textarea
+                      rows={2}
+                      value={storyData.cuerpo}
+                      onChange={(e) => setStoryData({ ...storyData, cuerpo: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                </>
               )}
 
-              {mode === 'post' && (
+              {format === 'post' && (
                 <div>
                   <label className={labelCls}>Descripción del post (Caption)</label>
                   <textarea
@@ -1057,29 +1541,24 @@ export default function InstagramAdminTab() {
             </>
           ) : (
             <>
-              {/* PLANTILLAS DE CARRUSEL */}
-              <div className="space-y-2">
-                <span className={labelCls}>2. Elegí un carrusel listo para editar</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {PLANTILLAS_CARRUSEL.map((tpl) => (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => aplicarPlantillaCarrusel(tpl)}
-                      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs border transition ${
-                        isLight
-                          ? 'border-zinc-200 hover:border-orange-400 bg-zinc-50 text-zinc-700'
-                          : 'border-zinc-800 hover:border-orange-500/60 bg-zinc-950 text-zinc-300'
-                      }`}
-                    >
-                      <Layers className="w-3.5 h-3.5 text-orange-400" />
-                      {tpl.nombre}
-                    </button>
-                  ))}
-                </div>
+              <div className="flex flex-wrap gap-1.5">
+                {PLANTILLAS_CARRUSEL.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => {
+                      setCarouselSlides(tpl.slides.map((s) => ({ ...s })));
+                      setCarouselCaption(tpl.caption);
+                      setActiveSlideIdx(0);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs border border-zinc-800 hover:border-orange-500/60 bg-zinc-950 text-zinc-300"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-orange-400" />
+                    {tpl.nombre}
+                  </button>
+                ))}
               </div>
 
-              {/* NAVEGADOR DE PLACAS */}
               <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950/60 px-3.5 py-2">
                 <button
                   type="button"
@@ -1090,7 +1569,7 @@ export default function InstagramAdminTab() {
                   <ChevronLeft className="w-4 h-4" />
                 </button>
                 <span className="text-xs font-bold text-orange-400">
-                  Editando placa {activeSlideIdx + 1} de {carouselSlides.length} ({currentSlide.tipo})
+                  Placa {activeSlideIdx + 1} de {carouselSlides.length} ({currentSlide.tipo})
                 </span>
                 <button
                   type="button"
@@ -1103,66 +1582,39 @@ export default function InstagramAdminTab() {
               </div>
 
               <div className="space-y-3">
-                {(currentSlide.tipo === 'portada' || currentSlide.tipo === 'cta') && (
-                  <div>
-                    <label className={labelCls}>Etiqueta (Badge)</label>
-                    <input
-                      type="text"
-                      value={currentSlide.badge || ''}
-                      onChange={(e) => updateActiveSlide('badge', e.target.value)}
-                      className={inputCls}
-                    />
-                  </div>
-                )}
-
                 <div>
-                  <label className={labelCls}>Título de la placa {activeSlideIdx + 1}</label>
+                  <label className={labelCls}>Título placa {activeSlideIdx + 1}</label>
                   <input
                     type="text"
                     value={currentSlide.titulo || ''}
-                    onChange={(e) => updateActiveSlide('titulo', e.target.value)}
+                    onChange={(e) =>
+                      setCarouselSlides((prev) =>
+                        prev.map((s, i) => (i === activeSlideIdx ? { ...s, titulo: e.target.value } : s))
+                      )
+                    }
                     className={inputCls}
                   />
                 </div>
-
-                {currentSlide.tipo === 'portada' ? (
-                  <div>
-                    <label className={labelCls}>Subtítulo</label>
-                    <textarea
-                      rows={2}
-                      value={currentSlide.subtitulo || ''}
-                      onChange={(e) => updateActiveSlide('subtitulo', e.target.value)}
-                      className={inputCls}
-                    />
-                  </div>
-                ) : (
-                  <div>
-                    <label className={labelCls}>Texto explicativo</label>
-                    <textarea
-                      rows={3}
-                      value={currentSlide.texto || ''}
-                      onChange={(e) => updateActiveSlide('texto', e.target.value)}
-                      className={inputCls}
-                    />
-                  </div>
-                )}
-
-                {currentSlide.tipo === 'cta' && (
-                  <div>
-                    <label className={labelCls}>Texto del botón CTA</label>
-                    <input
-                      type="text"
-                      value={currentSlide.accion || ''}
-                      onChange={(e) => updateActiveSlide('accion', e.target.value)}
-                      className={inputCls}
-                    />
-                  </div>
-                )}
-
                 <div>
-                  <label className={labelCls}>Descripción del carrusel (Caption)</label>
+                  <label className={labelCls}>
+                    {currentSlide.tipo === 'portada' ? 'Subtítulo' : 'Texto explicativo'}
+                  </label>
                   <textarea
-                    rows={4}
+                    rows={3}
+                    value={currentSlide.tipo === 'portada' ? currentSlide.subtitulo || '' : currentSlide.texto || ''}
+                    onChange={(e) => {
+                      const field = currentSlide.tipo === 'portada' ? 'subtitulo' : 'texto';
+                      setCarouselSlides((prev) =>
+                        prev.map((s, i) => (i === activeSlideIdx ? { ...s, [field]: e.target.value } : s))
+                      );
+                    }}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Caption del carrusel</label>
+                  <textarea
+                    rows={3}
                     value={carouselCaption}
                     onChange={(e) => setCarouselCaption(e.target.value)}
                     className={inputCls}
@@ -1172,46 +1624,46 @@ export default function InstagramAdminTab() {
             </>
           )}
 
-          {/* BOTONES DE ACCIÓN */}
-          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-zinc-800/70">
+          {/* BOTONES */}
+          <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-zinc-800/70">
             <button
               type="button"
-              onClick={handlePublicar}
-              disabled={publishing || !status?.connected}
-              className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 disabled:opacity-50 text-zinc-950 font-extrabold text-sm shadow-lg transition"
+              onClick={() => handleEnviarEditor(false)}
+              disabled={busyAction !== ''}
+              className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 disabled:opacity-50 text-zinc-950 font-extrabold text-xs sm:text-sm shadow-lg transition"
+            >
+              <CalendarPlus className="w-4 h-4" />
+              {busyAction === 'enqueue' ? 'Agregando a la cola...' : 'Agregar a la Cola Automática'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleEnviarEditor(true)}
+              disabled={busyAction !== '' || !status?.connected}
+              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-50 text-emerald-300 font-bold text-xs transition"
             >
               <Send className="w-4 h-4" />
-              {publishing
-                ? 'Subiendo y publicando en Instagram...'
-                : mode === 'story'
-                ? 'Publicar Historia en @montec.arg'
-                : mode === 'carousel'
-                ? `Publicar Carrusel (${carouselSlides.length} placas)`
-                : 'Publicar Post en @montec.arg'}
+              {busyAction === 'publish' ? 'Publicando...' : 'Publicar ya'}
             </button>
 
             <button
               type="button"
               onClick={handleDescargar}
-              className={`inline-flex items-center gap-2 px-4 py-3 rounded-xl border text-xs font-bold transition ${
-                isLight
-                  ? 'border-zinc-300 hover:bg-zinc-100 text-zinc-800'
-                  : 'border-zinc-700 hover:bg-zinc-800 text-zinc-200'
-              }`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-3 rounded-xl border border-zinc-700 hover:bg-zinc-800 text-zinc-200 text-xs font-bold transition"
             >
               <Download className="w-4 h-4" />
-              Descargar PNG
+              JPG
             </button>
           </div>
         </div>
 
-        {/* COLUMNA DERECHA: VISTA PREVIA EN VIVO */}
+        {/* VISTA PREVIA */}
         <div className={`lg:col-span-5 rounded-2xl border p-5 flex flex-col items-center gap-4 ${cardBg}`}>
           <div className="w-full flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-orange-400">
-              Vista previa exacta ({mode === 'story' ? '1080×1920' : '1080×1350'})
+              Vista previa ({isPreviewStory ? '1080×1920' : '1080×1350'})
             </span>
-            {mode === 'carousel' && (
+            {visualStyle === 'carousel' && (
               <span className="text-xs text-zinc-400">
                 Placa {activeSlideIdx + 1} / {carouselSlides.length}
               </span>
@@ -1220,15 +1672,12 @@ export default function InstagramAdminTab() {
 
           <div
             className="w-full flex justify-center rounded-2xl overflow-hidden border border-zinc-800 bg-black shadow-2xl"
-            style={{ maxWidth: mode === 'story' ? '310px' : '380px' }}
+            style={{ maxWidth: isPreviewStory ? '300px' : '380px' }}
           >
-            <canvas
-              ref={canvasRef}
-              className="w-full h-auto block"
-            />
+            <canvas ref={canvasRef} className="w-full h-auto block" />
           </div>
 
-          {mode === 'carousel' && (
+          {visualStyle === 'carousel' && (
             <div className="flex items-center gap-2">
               {carouselSlides.map((_, idx) => (
                 <button
@@ -1236,36 +1685,28 @@ export default function InstagramAdminTab() {
                   type="button"
                   onClick={() => setActiveSlideIdx(idx)}
                   className={`h-2.5 rounded-full transition-all ${
-                    idx === activeSlideIdx ? 'w-8 bg-orange-500' : 'w-2.5 bg-zinc-600 hover:bg-zinc-400'
+                    idx === activeSlideIdx ? 'w-8 bg-orange-500' : 'w-2.5 bg-zinc-600'
                   }`}
-                  aria-label={`Ver placa ${idx + 1}`}
                 />
               ))}
             </div>
           )}
-
-          <p className={`text-[11px] text-center ${isLight ? 'text-zinc-500' : 'text-zinc-400'}`}>
-            Lo que ves acá es exactamente la imagen PNG que se sube a @montec.arg.
-          </p>
         </div>
       </div>
 
-      {/* HISTORIAL Y ÚLTIMAS PUBLICACIONES */}
+      {/* 5. HISTORIAL + ÚLTIMOS POSTEOS */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Historial publicado desde Montec Taller */}
         <div className={`rounded-2xl border p-5 space-y-3 ${cardBg}`}>
           <h3 className="text-sm font-bold flex items-center gap-2">
             <Clock className="w-4 h-4 text-orange-400" />
-            Historial enviado desde este panel
+            Historial publicado desde Montec Taller
           </h3>
           {status?.history?.length > 0 ? (
             <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
               {status.history.map((item) => (
                 <div
                   key={`${item.id}-${item.publishedAt}`}
-                  className={`flex items-center gap-3 p-2.5 rounded-xl border ${
-                    isLight ? 'border-zinc-200 bg-zinc-50' : 'border-zinc-800 bg-zinc-950/60'
-                  }`}
+                  className="flex items-center gap-3 p-2.5 rounded-xl border border-zinc-800 bg-zinc-950/60"
                 >
                   {item.previewUrl && (
                     <img
@@ -1284,13 +1725,10 @@ export default function InstagramAdminTab() {
               ))}
             </div>
           ) : (
-            <p className="text-xs text-zinc-400">
-              Todavía no publicaste nada desde esta solapa. Probá con una historia o foto arriba.
-            </p>
+            <p className="text-xs text-zinc-400">Todavía no hay envíos registrados desde este panel.</p>
           )}
         </div>
 
-        {/* Últimas publicaciones reales en Instagram */}
         <div className={`rounded-2xl border p-5 space-y-3 ${cardBg}`}>
           <h3 className="text-sm font-bold flex items-center gap-2">
             <Instagram className="w-4 h-4 text-pink-400" />
@@ -1320,9 +1758,7 @@ export default function InstagramAdminTab() {
               ))}
             </div>
           ) : (
-            <p className="text-xs text-zinc-400">
-              No se encontraron publicaciones recientes para mostrar.
-            </p>
+            <p className="text-xs text-zinc-400">No se encontraron publicaciones recientes.</p>
           )}
         </div>
       </div>

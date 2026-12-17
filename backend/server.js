@@ -48,7 +48,12 @@ import {
 } from './services/searchConsoleService.js';
 import {
   getInstagramStatus,
-  publishToInstagram
+  publishToInstagram,
+  initInstagramService,
+  enqueueInstagramItem,
+  deleteQueueItem,
+  publishQueuedItemNow,
+  updateAutopilotConfig
 } from './services/instagramService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -92,8 +97,8 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-scraper-key']
 }));
-app.use(express.json({ limit: '15mb' }));
-app.use(express.urlencoded({ limit: '15mb', extended: true }));
+app.use(express.json({ limit: '25mb' }));
+app.use(express.urlencoded({ limit: '25mb', extended: true }));
 
 // Helper para formatear ordenes de DB a estructura frontend
 const mapDbOrderToFrontend = (row) => {
@@ -3002,6 +3007,44 @@ app.post('/api/instagram/publish', requireAuth, async (req, res) => {
   }
 });
 
+app.post('/api/instagram/queue', requireAuth, async (req, res) => {
+  try {
+    const { type, imagesBase64, caption, title } = req.body || {};
+    const item = await enqueueInstagramItem({ type, imagesBase64, caption, title });
+    res.json({ success: true, item });
+  } catch (error) {
+    console.error('❌ Error agregando a cola de Instagram:', error.message);
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+app.delete('/api/instagram/queue/:id', requireAuth, async (req, res) => {
+  try {
+    await deleteQueueItem(req.params.id);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/instagram/queue/:id/publish-now', requireAuth, async (req, res) => {
+  try {
+    const result = await publishQueuedItemNow(req.params.id);
+    res.json({ success: true, ...result });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+app.put('/api/instagram/config', requireAuth, async (req, res) => {
+  try {
+    const config = await updateAutopilotConfig(req.body || {});
+    res.json({ success: true, config });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
 // Inicio del servidor en 0.0.0.0 para compatibilidad total con contenedores (Railway, Docker)
 app.listen(PORT, '0.0.0.0', async () => {
   console.log(`
@@ -3020,6 +3063,7 @@ app.listen(PORT, '0.0.0.0', async () => {
     await ensureInitialUsers();
     await loadCredentialsFromDb();
     await initWhatsAppService({ query });
+    await initInstagramService({ query, isDbConnected });
   } catch (e) {
     console.warn('⚠️ No se pudo auto-inicializar esquema al arranque:', e.message);
   }

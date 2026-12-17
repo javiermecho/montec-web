@@ -1,5 +1,5 @@
 /**
- * SERVICIO FRONTEND DE ADMINISTRACIÓN Y PUBLICACIÓN DE INSTAGRAM (@montec.arg)
+ * SERVICIO FRONTEND DE ADMINISTRACIÓN, COLA Y AUTOPILOTO DE INSTAGRAM (@montec.arg)
  */
 
 import { getAuthToken } from './api';
@@ -11,33 +11,54 @@ const getApiBaseUrl = () => {
   return url;
 };
 
-export const instagramAdminApi = {
-  async getStatus() {
-    const token = getAuthToken();
-    const res = await fetch(`${getApiBaseUrl()}/instagram/status`, {
-      headers: {
-        Accept: 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      }
-    });
-    return res.json();
-  },
+async function apiRequest(path, options = {}) {
+  const token = getAuthToken();
+  const res = await fetch(`${getApiBaseUrl()}${path}`, {
+    ...options,
+    headers: {
+      Accept: 'application/json',
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {})
+    }
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || `Error ${res.status} en servidor de Instagram.`);
+  }
+  return data;
+}
 
-  async publish({ type, imagesBase64, caption, title }) {
-    const token = getAuthToken();
-    const res = await fetch(`${getApiBaseUrl()}/instagram/publish`, {
+export const instagramAdminApi = {
+  getStatus() {
+    return apiRequest('/instagram/status');
+  },
+  publish({ type, imagesBase64, caption, title }) {
+    return apiRequest('/instagram/publish', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
       body: JSON.stringify({ type, imagesBase64, caption, title })
     });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.error || 'No se pudo publicar en Instagram.');
-    }
-    return data;
+  },
+  enqueue({ type, imagesBase64, caption, title }) {
+    return apiRequest('/instagram/queue', {
+      method: 'POST',
+      body: JSON.stringify({ type, imagesBase64, caption, title })
+    });
+  },
+  removeFromQueue(id) {
+    return apiRequest(`/instagram/queue/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+  },
+  publishQueuedNow(id) {
+    return apiRequest(`/instagram/queue/${encodeURIComponent(id)}/publish-now`, {
+      method: 'POST'
+    });
+  },
+  saveConfig(config) {
+    return apiRequest('/instagram/config', {
+      method: 'PUT',
+      body: JSON.stringify(config)
+    });
   }
 };

@@ -1,47 +1,274 @@
 /**
- * SERVICIO BACKEND DE PUBLICACIÓN Y GESTIÓN DE INSTAGRAM (@montec.arg)
- * Meta Graph API v22.0 + ImgBB hosting público
+ * SERVICIO BACKEND DE PUBLICACIÓN, COLA PERSISTENTE Y AUTOPILOTO 24/7 (@montec.arg)
+ * Meta Graph API v22.0 + ImgBB + PostgreSQL (con fallback JSON en local)
  */
 
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const HISTORY_PATH = path.resolve(__dirname, '../data/instagram_history.json');
+const DATA_DIR = path.resolve(__dirname, '../data');
+const QUEUE_FILE = path.join(DATA_DIR, 'instagram_queue.json');
+const CONFIG_FILE = path.join(DATA_DIR, 'instagram_config.json');
 
-const getConfig = () => ({
+let dbQuery = null;
+let dbIsConnected = () => false;
+let schedulerTimer = null;
+let schedulerBusy = false;
+
+const DEFAULT_CONFIG = {
+  enabled: false,
+  postDays: [1, 3, 5], // Lun, Mié, Vie (0=Dom..6=Sáb)
+  postTime: '11:00',
+  storyDays: [1, 2, 3, 4, 5, 6], // Lun a Sáb
+  storyTime: '10:15',
+  lastPostSlot: '',
+  lastStorySlot: ''
+};
+
+const getEnvConfig = () => ({
   igUserId: (process.env.IG_USER_ID || '').trim(),
   igAccessToken: (process.env.IG_ACCESS_TOKEN || '').trim(),
   metaApiVersion: (process.env.META_API_VERSION || 'v22.0').trim(),
   imgbbApiKey: (process.env.IMGBB_API_KEY || '').trim()
 });
 
-function readHistory() {
+function ensureDataDir() {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+function readJsonFile(filePath, fallback) {
   try {
-    if (!fs.existsSync(HISTORY_PATH)) return [];
-    const parsed = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf8'));
-    return Array.isArray(parsed) ? parsed : [];
+    if (!fs.existsSync(filePath)) return fallback;
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
   } catch {
-    return [];
+    return fallback;
   }
 }
 
-function appendHistory(entry) {
+function writeJsonFile(filePath, data) {
   try {
-    const dir = path.dirname(HISTORY_PATH);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const list = readHistory();
-    list.unshift(entry);
-    fs.writeFileSync(HISTORY_PATH, JSON.stringify(list.slice(0, 50), null, 2), 'utf8');
+    ensureDataDir();
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
   } catch (err) {
-    console.warn('⚠️ No se pudo guardar historial de Instagram:', err.message);
+    console.warn('⚠️ No se pudo escribir archivo local de Instagram:', err.message);
   }
 }
 
+function getArgentinaNow() {
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).formatToParts(now);
+
+  const map = {};
+  for (const p of parts) map[p.type] = p.value;
+
+  const weekdayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const hour = map.hour === '24' ? '00' : map.hour;
+  const dateStr = `${map.year}-${map.month}-${map.day}`;
+  const timeStr = `${hour}:${map.minute}`;
+
+  return {
+    dayOfWeek: weekdayMap[map.weekday] ?? now.getDay(),
+    dateStr,
+    timeStr,
+    slotKey: `${dateStr} ${timeStr}`,
+    label: `${map.day}/${map.month}/${map.year} ${timeStr} hs (AR)`
+  };
+}
+
+// =========================================================================
+// PERSISTENCIA (PostgreSQL con fallback a JSON local)
+// =========================================================================
+async function ensureTables() {
+  if (!dbQuery || !dbIsConnected()) return;
+  await dbQuery(`
+    CREATE TABLE IF NOT EXISTS instagram_queue (
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL DEFAULT 'post',
+      title TEXT DEFAULT '',
+      caption TEXT DEFAULT '',
+      image_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
+      status TEXT NOT NULL DEFAULT 'pending',
+      error_message TEXT DEFAULT '',
+      ig_media_id TEXT DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      published_at TIMESTAMPTZ
+    );
+  `);
+  await dbQuery(`
+    CREATE TABLE IF NOT EXISTS instagram_config (
+      id INTEGER PRIMARY KEY DEFAULT 1,
+      enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      post_days JSONB NOT NULL DEFAULT '[1,3,5]'::jsonb,
+      post_time TEXT NOT NULL DEFAULT '11:00',
+      story_days JSONB NOT NULL DEFAULT '[1,2,3,4,5,6]'::jsonb,
+      story_time TEXT NOT NULL DEFAULT '10:15',
+      last_post_slot TEXT DEFAULT '',
+      last_story_slot TEXT DEFAULT '',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+}
+
+function mapQueueRow(row) {
+  let urls = row.image_urls ?? row.imageUrls ?? [];
+  if (typeof urls === 'string') {
+    try { urls = JSON.parse(urls); } catch { urls = []; }
+  }
+  return {
+    id: row.id,
+    type: row.type || 'post',
+    title: row.title || '',
+    caption: row.caption || '',
+    imageUrls: Array.isArray(urls) ? urls : [],
+    previewUrl: Array.isArray(urls) && urls.length > 0 ? urls[0] : '',
+    slidesCount: Array.isArray(urls) ? urls.length : 0,
+    status: row.status || 'pending',
+    errorMessage: row.error_message ?? row.errorMessage ?? '',
+    igMediaId: row.ig_media_id ?? row.igMediaId ?? '',
+    createdAt: row.created_at ?? row.createdAt ?? new Date().toISOString(),
+    publishedAt: row.published_at ?? row.publishedAt ?? null
+  };
+}
+
+export async function getAutopilotConfig() {
+  if (dbQuery && dbIsConnected()) {
+    try {
+      const res = await dbQuery('SELECT * FROM instagram_config WHERE id = 1');
+      if (res.rows.length > 0) {
+        const r = res.rows[0];
+        return {
+          enabled: Boolean(r.enabled),
+          postDays: Array.isArray(r.post_days) ? r.post_days.map(Number) : DEFAULT_CONFIG.postDays,
+          postTime: r.post_time || DEFAULT_CONFIG.postTime,
+          storyDays: Array.isArray(r.story_days) ? r.story_days.map(Number) : DEFAULT_CONFIG.storyDays,
+          storyTime: r.story_time || DEFAULT_CONFIG.storyTime,
+          lastPostSlot: r.last_post_slot || '',
+          lastStorySlot: r.last_story_slot || ''
+        };
+      }
+      return { ...DEFAULT_CONFIG };
+    } catch (err) {
+      console.warn('⚠️ Error leyendo instagram_config de DB:', err.message);
+    }
+  }
+  return { ...DEFAULT_CONFIG, ...readJsonFile(CONFIG_FILE, {}) };
+}
+
+export async function updateAutopilotConfig(partial = {}) {
+  const current = await getAutopilotConfig();
+  const next = {
+    enabled: partial.enabled !== undefined ? Boolean(partial.enabled) : current.enabled,
+    postDays: Array.isArray(partial.postDays)
+      ? [...new Set(partial.postDays.map(Number).filter((d) => d >= 0 && d <= 6))].sort()
+      : current.postDays,
+    postTime: /^\d{2}:\d{2}$/.test(partial.postTime || '') ? partial.postTime : current.postTime,
+    storyDays: Array.isArray(partial.storyDays)
+      ? [...new Set(partial.storyDays.map(Number).filter((d) => d >= 0 && d <= 6))].sort()
+      : current.storyDays,
+    storyTime: /^\d{2}:\d{2}$/.test(partial.storyTime || '') ? partial.storyTime : current.storyTime,
+    lastPostSlot: partial.lastPostSlot !== undefined ? String(partial.lastPostSlot) : current.lastPostSlot,
+    lastStorySlot: partial.lastStorySlot !== undefined ? String(partial.lastStorySlot) : current.lastStorySlot
+  };
+
+  if (dbQuery && dbIsConnected()) {
+    await dbQuery(
+      `INSERT INTO instagram_config (id, enabled, post_days, post_time, story_days, story_time, last_post_slot, last_story_slot, updated_at)
+       VALUES (1, $1, $2::jsonb, $3, $4::jsonb, $5, $6, $7, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         enabled = EXCLUDED.enabled,
+         post_days = EXCLUDED.post_days,
+         post_time = EXCLUDED.post_time,
+         story_days = EXCLUDED.story_days,
+         story_time = EXCLUDED.story_time,
+         last_post_slot = EXCLUDED.last_post_slot,
+         last_story_slot = EXCLUDED.last_story_slot,
+         updated_at = NOW()`,
+      [
+        next.enabled,
+        JSON.stringify(next.postDays),
+        next.postTime,
+        JSON.stringify(next.storyDays),
+        next.storyTime,
+        next.lastPostSlot,
+        next.lastStorySlot
+      ]
+    );
+  } else {
+    writeJsonFile(CONFIG_FILE, next);
+  }
+  return next;
+}
+
+export async function listQueueItems() {
+  if (dbQuery && dbIsConnected()) {
+    const res = await dbQuery(
+      'SELECT * FROM instagram_queue ORDER BY created_at ASC LIMIT 200'
+    );
+    return res.rows.map(mapQueueRow);
+  }
+  const items = readJsonFile(QUEUE_FILE, []);
+  return Array.isArray(items) ? items.map(mapQueueRow) : [];
+}
+
+async function saveQueueItem(item) {
+  if (dbQuery && dbIsConnected()) {
+    await dbQuery(
+      `INSERT INTO instagram_queue (id, type, title, caption, image_urls, status, error_message, ig_media_id, created_at, published_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)
+       ON CONFLICT (id) DO UPDATE SET
+         status = EXCLUDED.status,
+         error_message = EXCLUDED.error_message,
+         ig_media_id = EXCLUDED.ig_media_id,
+         published_at = EXCLUDED.published_at`,
+      [
+        item.id,
+        item.type,
+        item.title,
+        item.caption,
+        JSON.stringify(item.imageUrls),
+        item.status,
+        item.errorMessage || '',
+        item.igMediaId || '',
+        item.createdAt,
+        item.publishedAt || null
+      ]
+    );
+    return;
+  }
+  const items = readJsonFile(QUEUE_FILE, []);
+  const idx = items.findIndex((x) => x.id === item.id);
+  if (idx >= 0) items[idx] = item;
+  else items.push(item);
+  writeJsonFile(QUEUE_FILE, items.slice(-150));
+}
+
+export async function deleteQueueItem(id) {
+  if (dbQuery && dbIsConnected()) {
+    await dbQuery('DELETE FROM instagram_queue WHERE id = $1', [id]);
+    return;
+  }
+  const items = readJsonFile(QUEUE_FILE, []).filter((x) => x.id !== id);
+  writeJsonFile(QUEUE_FILE, items);
+}
+
+// =========================================================================
+// META GRAPH API + IMGBB
+// =========================================================================
 async function graphRequest(endpoint, { method = 'GET', params = {} } = {}) {
-  const { igAccessToken, metaApiVersion } = getConfig();
+  const { igAccessToken, metaApiVersion } = getEnvConfig();
   if (!igAccessToken) {
     throw new Error('Falta configurar IG_ACCESS_TOKEN en las variables de entorno del servidor.');
   }
@@ -87,7 +314,7 @@ async function waitForContainer(creationId, maxAttempts = 12) {
 }
 
 async function uploadBase64ToImgBB(dataUriOrBase64) {
-  const { imgbbApiKey } = getConfig();
+  const { imgbbApiKey } = getEnvConfig();
   if (!imgbbApiKey) {
     throw new Error('Falta configurar IMGBB_API_KEY en el servidor para subir imágenes públicas.');
   }
@@ -108,9 +335,151 @@ async function uploadBase64ToImgBB(dataUriOrBase64) {
   return data.data.url;
 }
 
+async function publishPublicUrlsToInstagram({ type, imageUrls, caption }) {
+  const { igUserId, igAccessToken } = getEnvConfig();
+  if (!igUserId || !igAccessToken) {
+    throw new Error('Instagram no está configurado en el servidor (faltan IG_USER_ID / IG_ACCESS_TOKEN).');
+  }
+  if (!Array.isArray(imageUrls) || imageUrls.length === 0) {
+    throw new Error('No hay imágenes para publicar.');
+  }
+
+  if (type === 'story') {
+    const container = await graphRequest(`${igUserId}/media`, {
+      method: 'POST',
+      params: { media_type: 'STORIES', image_url: imageUrls[0] }
+    });
+    await waitForContainer(container.id);
+    const published = await graphRequest(`${igUserId}/media_publish`, {
+      method: 'POST',
+      params: { creation_id: container.id }
+    });
+    return published.id;
+  }
+
+  if (type === 'carousel' && imageUrls.length >= 2) {
+    const childrenIds = [];
+    for (const url of imageUrls) {
+      const child = await graphRequest(`${igUserId}/media`, {
+        method: 'POST',
+        params: { image_url: url, is_carousel_item: 'true' }
+      });
+      await waitForContainer(child.id);
+      childrenIds.push(child.id);
+    }
+    const carousel = await graphRequest(`${igUserId}/media`, {
+      method: 'POST',
+      params: {
+        media_type: 'CAROUSEL',
+        children: childrenIds.join(','),
+        caption: caption || ''
+      }
+    });
+    await waitForContainer(carousel.id);
+    const published = await graphRequest(`${igUserId}/media_publish`, {
+      method: 'POST',
+      params: { creation_id: carousel.id }
+    });
+    return published.id;
+  }
+
+  const container = await graphRequest(`${igUserId}/media`, {
+    method: 'POST',
+    params: { image_url: imageUrls[0], caption: caption || '' }
+  });
+  await waitForContainer(container.id);
+  const published = await graphRequest(`${igUserId}/media_publish`, {
+    method: 'POST',
+    params: { creation_id: container.id }
+  });
+  return published.id;
+}
+
+// =========================================================================
+// OPERACIONES PRINCIPALES EXPUESTAS AL API
+// =========================================================================
+export async function enqueueInstagramItem({ type = 'post', imagesBase64 = [], caption = '', title = '' }) {
+  if (!Array.isArray(imagesBase64) || imagesBase64.length === 0) {
+    throw new Error('Falta al menos una imagen para agregar a la cola.');
+  }
+
+  const imageUrls = [];
+  for (const img of imagesBase64) {
+    const url = await uploadBase64ToImgBB(img);
+    imageUrls.push(url);
+  }
+
+  const item = mapQueueRow({
+    id: `ig_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    type,
+    title: title || (type === 'story' ? 'Historia' : 'Publicación'),
+    caption: type === 'story' ? '' : caption,
+    image_urls: imageUrls,
+    status: 'pending',
+    error_message: '',
+    ig_media_id: '',
+    created_at: new Date().toISOString(),
+    published_at: null
+  });
+
+  await saveQueueItem(item);
+  return item;
+}
+
+export async function publishQueuedItemNow(id) {
+  const all = await listQueueItems();
+  const item = all.find((x) => x.id === id);
+  if (!item) {
+    throw new Error('No se encontró ese elemento en la cola.');
+  }
+
+  try {
+    const mediaId = await publishPublicUrlsToInstagram({
+      type: item.type,
+      imageUrls: item.imageUrls,
+      caption: item.caption
+    });
+
+    const updated = {
+      ...item,
+      status: 'published',
+      errorMessage: '',
+      igMediaId: mediaId,
+      publishedAt: new Date().toISOString()
+    };
+    await saveQueueItem(updated);
+    return { mediaId, record: updated };
+  } catch (err) {
+    const failed = {
+      ...item,
+      status: 'failed',
+      errorMessage: err.message
+    };
+    await saveQueueItem(failed);
+    throw err;
+  }
+}
+
+export async function publishToInstagram({ type = 'story', imagesBase64 = [], caption = '', title = '' }) {
+  const item = await enqueueInstagramItem({ type, imagesBase64, caption, title });
+  return publishQueuedItemNow(item.id);
+}
+
 export async function getInstagramStatus() {
-  const { igUserId, igAccessToken, imgbbApiKey } = getConfig();
+  const { igUserId, igAccessToken, imgbbApiKey } = getEnvConfig();
   const configured = Boolean(igUserId && igAccessToken);
+  const [config, allItems] = await Promise.all([
+    getAutopilotConfig(),
+    listQueueItems().catch(() => [])
+  ]);
+
+  const queue = allItems.filter((x) => x.status === 'pending' || x.status === 'failed');
+  const history = allItems
+    .filter((x) => x.status === 'published')
+    .sort((a, b) => new Date(b.publishedAt || b.createdAt) - new Date(a.publishedAt || a.createdAt))
+    .slice(0, 30);
+
+  const serverTimeAR = getArgentinaNow().label;
 
   if (!configured) {
     return {
@@ -118,7 +487,11 @@ export async function getInstagramStatus() {
       configured: false,
       hasImageHost: Boolean(imgbbApiKey),
       error: 'Faltan IG_USER_ID o IG_ACCESS_TOKEN en el servidor.',
-      history: readHistory()
+      config,
+      queue,
+      history,
+      recentMedia: [],
+      serverTimeAR
     };
   }
 
@@ -148,7 +521,10 @@ export async function getInstagramStatus() {
       hasImageHost: Boolean(imgbbApiKey),
       profile,
       recentMedia,
-      history: readHistory()
+      config,
+      queue,
+      history,
+      serverTimeAR
     };
   } catch (err) {
     return {
@@ -156,102 +532,89 @@ export async function getInstagramStatus() {
       configured: true,
       hasImageHost: Boolean(imgbbApiKey),
       error: err.message,
-      history: readHistory()
+      config,
+      queue,
+      history,
+      recentMedia: [],
+      serverTimeAR
     };
   }
 }
 
-export async function publishToInstagram({ type = 'story', imagesBase64 = [], caption = '', title = '' }) {
-  const { igUserId, igAccessToken } = getConfig();
-  if (!igUserId || !igAccessToken) {
-    throw new Error('Instagram no está configurado en el servidor (faltan IG_USER_ID / IG_ACCESS_TOKEN).');
-  }
-  if (!Array.isArray(imagesBase64) || imagesBase64.length === 0) {
-    throw new Error('No se recibió ninguna imagen para publicar.');
-  }
+// =========================================================================
+// AUTOPILOTO 24/7 (corre cada 60 segundos dentro del backend de Railway)
+// =========================================================================
+async function tickAutopilot() {
+  if (schedulerBusy) return;
+  schedulerBusy = true;
 
-  // 1. Subir imágenes a hosting público (ImgBB)
-  const publicUrls = [];
-  for (const img of imagesBase64) {
-    const url = await uploadBase64ToImgBB(img);
-    publicUrls.push(url);
-  }
+  try {
+    const config = await getAutopilotConfig();
+    if (!config.enabled) return;
 
-  let igMediaId = '';
+    const now = getArgentinaNow();
+    const allItems = await listQueueItems();
+    const pending = allItems.filter((x) => x.status === 'pending');
 
-  // 2. Publicar según tipo
-  if (type === 'story') {
-    const container = await graphRequest(`${igUserId}/media`, {
-      method: 'POST',
-      params: {
-        media_type: 'STORIES',
-        image_url: publicUrls[0]
+    // 1. Revisar turno de POST / CARRUSEL
+    if (
+      config.postDays.includes(now.dayOfWeek) &&
+      now.timeStr === config.postTime &&
+      config.lastPostSlot !== now.slotKey
+    ) {
+      await updateAutopilotConfig({ lastPostSlot: now.slotKey });
+      const nextPost = pending.find((x) => x.type === 'post' || x.type === 'carousel');
+      if (nextPost) {
+        console.log(`🤖 [Instagram Autopiloto] Publicando ${nextPost.type}: "${nextPost.title}"...`);
+        await publishQueuedItemNow(nextPost.id);
+        console.log(`🚀 [Instagram Autopiloto] ¡Post publicado en @montec.arg!`);
+      } else {
+        console.log(`ℹ️ [Instagram Autopiloto] Turno de post (${now.slotKey}), pero no hay posts pendientes en cola.`);
       }
-    });
-    await waitForContainer(container.id);
-    const published = await graphRequest(`${igUserId}/media_publish`, {
-      method: 'POST',
-      params: { creation_id: container.id }
-    });
-    igMediaId = published.id;
-  } else if (type === 'carousel' && publicUrls.length >= 2) {
-    const childrenIds = [];
-    for (const url of publicUrls) {
-      const child = await graphRequest(`${igUserId}/media`, {
-        method: 'POST',
-        params: {
-          image_url: url,
-          is_carousel_item: 'true'
-        }
-      });
-      await waitForContainer(child.id);
-      childrenIds.push(child.id);
     }
-    const carousel = await graphRequest(`${igUserId}/media`, {
-      method: 'POST',
-      params: {
-        media_type: 'CAROUSEL',
-        children: childrenIds.join(','),
-        caption: caption || ''
+
+    // 2. Revisar turno de HISTORIA
+    if (
+      config.storyDays.includes(now.dayOfWeek) &&
+      now.timeStr === config.storyTime &&
+      config.lastStorySlot !== now.slotKey
+    ) {
+      await updateAutopilotConfig({ lastStorySlot: now.slotKey });
+      const nextStory = pending.find((x) => x.type === 'story');
+      if (nextStory) {
+        console.log(`🤖 [Instagram Autopiloto] Publicando historia: "${nextStory.title}"...`);
+        await publishQueuedItemNow(nextStory.id);
+        console.log(`🚀 [Instagram Autopiloto] ¡Historia publicada en @montec.arg!`);
+      } else {
+        console.log(`ℹ️ [Instagram Autopiloto] Turno de historia (${now.slotKey}), pero no hay historias pendientes en cola.`);
       }
-    });
-    await waitForContainer(carousel.id);
-    const published = await graphRequest(`${igUserId}/media_publish`, {
-      method: 'POST',
-      params: { creation_id: carousel.id }
-    });
-    igMediaId = published.id;
-  } else {
-    const container = await graphRequest(`${igUserId}/media`, {
-      method: 'POST',
-      params: {
-        image_url: publicUrls[0],
-        caption: caption || ''
-      }
-    });
-    await waitForContainer(container.id);
-    const published = await graphRequest(`${igUserId}/media_publish`, {
-      method: 'POST',
-      params: { creation_id: container.id }
-    });
-    igMediaId = published.id;
+    }
+  } catch (err) {
+    console.error('❌ [Instagram Autopiloto] Error en ciclo:', err.message);
+  } finally {
+    schedulerBusy = false;
+  }
+}
+
+export async function initInstagramService({ query, isDbConnected } = {}) {
+  dbQuery = query || null;
+  dbIsConnected = isDbConnected || (() => false);
+
+  try {
+    await ensureTables();
+    const cfg = await getAutopilotConfig();
+    console.log(
+      `📸 [Instagram] Servicio listo (${dbIsConnected() ? 'PostgreSQL' : 'JSON local'}) · Autopiloto: ${
+        cfg.enabled ? 'ACTIVO' : 'PAUSADO'
+      }`
+    );
+  } catch (err) {
+    console.warn('⚠️ [Instagram] Error inicializando tablas:', err.message);
   }
 
-  const record = {
-    id: igMediaId,
-    type,
-    title: title || (type === 'story' ? 'Historia' : 'Publicación'),
-    caption: type === 'story' ? '' : caption,
-    slidesCount: publicUrls.length,
-    previewUrl: publicUrls[0],
-    publishedAt: new Date().toISOString()
-  };
-
-  appendHistory(record);
-
-  return {
-    mediaId: igMediaId,
-    publicUrls,
-    record
-  };
+  if (!schedulerTimer) {
+    schedulerTimer = setInterval(tickAutopilot, 60 * 1000);
+    // Primer chequeo suave a los 15 segundos
+    setTimeout(tickAutopilot, 15 * 1000);
+  }
 }
