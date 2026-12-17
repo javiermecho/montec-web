@@ -53,7 +53,8 @@ import {
   enqueueInstagramItem,
   deleteQueueItem,
   publishQueuedItemNow,
-  updateAutopilotConfig
+  updateAutopilotConfig,
+  getHostedMedia
 } from './services/instagramService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2984,6 +2985,25 @@ app.get('/api/whatsapp/history', requireAuth, async (req, res) => {
 // =========================================================================
 // INSTAGRAM ADMIN & PUBLICACIÓN (@montec.arg)
 // =========================================================================
+const getRequestBaseUrl = (req) => {
+  const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'https').toString().split(',')[0].trim();
+  const host = req.get('host') || '';
+  return host ? `${proto}://${host}` : '';
+};
+
+// Endpoint público (sin auth) para que Meta/Instagram descargue las imágenes alojadas en PostgreSQL
+app.get('/api/instagram/media/:id', async (req, res) => {
+  try {
+    const media = await getHostedMedia(req.params.id);
+    if (!media) return res.status(404).send('Imagen no encontrada');
+    res.setHeader('Content-Type', media.mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(media.buffer);
+  } catch (error) {
+    res.status(500).send('Error sirviendo imagen');
+  }
+});
+
 app.get('/api/instagram/status', requireAuth, async (req, res) => {
   try {
     const status = await getInstagramStatus();
@@ -2999,7 +3019,13 @@ app.post('/api/instagram/publish', requireAuth, async (req, res) => {
     if (!Array.isArray(imagesBase64) || imagesBase64.length === 0) {
       return res.status(400).json({ success: false, error: 'Falta al menos una imagen para publicar.' });
     }
-    const result = await publishToInstagram({ type, imagesBase64, caption, title });
+    const result = await publishToInstagram({
+      type,
+      imagesBase64,
+      caption,
+      title,
+      publicBaseUrl: getRequestBaseUrl(req)
+    });
     res.json({ success: true, ...result });
   } catch (error) {
     console.error('❌ Error publicando en Instagram:', error.message);
@@ -3010,7 +3036,13 @@ app.post('/api/instagram/publish', requireAuth, async (req, res) => {
 app.post('/api/instagram/queue', requireAuth, async (req, res) => {
   try {
     const { type, imagesBase64, caption, title } = req.body || {};
-    const item = await enqueueInstagramItem({ type, imagesBase64, caption, title });
+    const item = await enqueueInstagramItem({
+      type,
+      imagesBase64,
+      caption,
+      title,
+      publicBaseUrl: getRequestBaseUrl(req)
+    });
     res.json({ success: true, item });
   } catch (error) {
     console.error('❌ Error agregando a cola de Instagram:', error.message);

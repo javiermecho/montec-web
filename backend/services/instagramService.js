@@ -120,6 +120,14 @@ async function ensureTables() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+  await dbQuery(`
+    CREATE TABLE IF NOT EXISTS instagram_media (
+      id TEXT PRIMARY KEY,
+      mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+      data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
 }
 
 function mapQueueRow(row) {
@@ -335,6 +343,73 @@ async function uploadBase64ToImgBB(dataUriOrBase64) {
   return data.data.url;
 }
 
+function resolvePublicBaseUrl(requestOriginBase = '') {
+  const envPublic = (process.env.PUBLIC_BACKEND_URL || '').trim().replace(/\/+$/, '');
+  if (envPublic && /^https:\/\//i.test(envPublic)) return envPublic;
+
+  const railwayDomain = (process.env.RAILWAY_PUBLIC_DOMAIN || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  if (railwayDomain) return `https://${railwayDomain}`;
+
+  const cleanReq = String(requestOriginBase || '').trim().replace(/\/+$/, '');
+  if (cleanReq && !/localhost|127\.0\.0\.1/i.test(cleanReq)) {
+    return cleanReq.replace(/^http:\/\//i, 'https://');
+  }
+  return '';
+}
+
+async function storeImageSelfHosted(dataUriOrBase64, publicBaseUrl) {
+  const match = String(dataUriOrBase64).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
+  const mimeType = match ? match[1] : 'image/jpeg';
+  const ext = mimeType.includes('png') ? 'png' : 'jpg';
+  const cleanBase64 = String(dataUriOrBase64).replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+  const buffer = Buffer.from(cleanBase64, 'base64');
+  const mediaId = `m_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+  if (dbQuery && dbIsConnected()) {
+    await ensureTables();
+    await dbQuery(
+      `INSERT INTO instagram_media (id, mime_type, data) VALUES ($1, $2, $3)`,
+      [mediaId, mimeType, buffer]
+    );
+  } else {
+    const mediaDir = path.join(DATA_DIR, 'media');
+    if (!fs.existsSync(mediaDir)) fs.mkdirSync(mediaDir, { recursive: true });
+    fs.writeFileSync(path.join(mediaDir, `${mediaId}.${ext}`), buffer);
+  }
+
+  return `${publicBaseUrl}/api/instagram/media/${mediaId}.${ext}`;
+}
+
+export async function getHostedMedia(rawId) {
+  const cleanId = String(rawId || '').replace(/\.(jpg|jpeg|png|webp)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleanId) return null;
+
+  if (dbQuery && dbIsConnected()) {
+    const res = await dbQuery('SELECT mime_type, data FROM instagram_media WHERE id = $1', [cleanId]);
+    if (res.rows.length > 0) {
+      return { mimeType: res.rows[0].mime_type || 'image/jpeg', buffer: res.rows[0].data };
+    }
+  }
+
+  const mediaDir = path.join(DATA_DIR, 'media');
+  for (const ext of ['jpg', 'png', 'jpeg', 'webp']) {
+    const filePath = path.join(mediaDir, `${cleanId}.${ext}`);
+    if (fs.existsSync(filePath)) {
+      const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
+      return { mimeType, buffer: fs.readFileSync(filePath) };
+    }
+  }
+  return null;
+}
+
+async function hostImageForInstagram(dataUriOrBase64, requestOriginBase = '') {
+  const publicBase = resolvePublicBaseUrl(requestOriginBase);
+  if (publicBase) {
+    return storeImageSelfHosted(dataUriOrBase64, publicBase);
+  }
+  return uploadBase64ToImgBB(dataUriOrBase64);
+}
+
 async function publishPublicUrlsToInstagram({ type, imageUrls, caption }) {
   const { igUserId, igAccessToken } = getEnvConfig();
   if (!igUserId || !igAccessToken) {
@@ -398,14 +473,20 @@ async function publishPublicUrlsToInstagram({ type, imageUrls, caption }) {
 // =========================================================================
 // OPERACIONES PRINCIPALES EXPUESTAS AL API
 // =========================================================================
-export async function enqueueInstagramItem({ type = 'post', imagesBase64 = [], caption = '', title = '' }) {
+export async function enqueueInstagramItem({
+  type = 'post',
+  imagesBase64 = [],
+  caption = '',
+  title = '',
+  publicBaseUrl = ''
+}) {
   if (!Array.isArray(imagesBase64) || imagesBase64.length === 0) {
     throw new Error('Falta al menos una imagen para agregar a la cola.');
   }
 
   const imageUrls = [];
   for (const img of imagesBase64) {
-    const url = await uploadBase64ToImgBB(img);
+    const url = await hostImageForInstagram(img, publicBaseUrl);
     imageUrls.push(url);
   }
 
@@ -460,8 +541,14 @@ export async function publishQueuedItemNow(id) {
   }
 }
 
-export async function publishToInstagram({ type = 'story', imagesBase64 = [], caption = '', title = '' }) {
-  const item = await enqueueInstagramItem({ type, imagesBase64, caption, title });
+export async function publishToInstagram({
+  type = 'story',
+  imagesBase64 = [],
+  caption = '',
+  title = '',
+  publicBaseUrl = ''
+}) {
+  const item = await enqueueInstagramItem({ type, imagesBase64, caption, title, publicBaseUrl });
   return publishQueuedItemNow(item.id);
 }
 
