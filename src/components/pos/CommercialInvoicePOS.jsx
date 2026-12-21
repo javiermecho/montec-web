@@ -119,6 +119,7 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
     orders = [],
     recordSale,
     recordSaleAsync,
+    emitFiscalSaleAsync,
     updateProductStock,
     searchClients,
     lookupClientByDoc,
@@ -128,9 +129,14 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
 
   const isLight = panelTheme === 'light';
 
-  // Estado real de configuración fiscal ARCA / Punto de Venta
+  // Estado real de configuración fiscal ARCA (requiere CUIT + certificado .crt + clave .key activos)
   const afipCuitClean = String(businessConfig?.business?.cuit || businessConfig?.afip?.cuit || '').replace(/[^0-9]/g, '');
-  const isAfipConfigured = businessConfig?.afip?.status === 'active' && afipCuitClean.length === 11;
+  const hasArcaCerts = Boolean(
+    businessConfig?.afip?.hasEnvCertificates ||
+    (businessConfig?.afip?.hasCertificate && businessConfig?.afip?.hasPrivateKey)
+  );
+  const isAfipConfigured = businessConfig?.afip?.status === 'active' && afipCuitClean.length === 11 && hasArcaCerts;
+  const arcaEnvLabel = businessConfig?.afip?.environment === 'produccion' ? 'PROD' : 'HOMO';
   const configuredPuntoVenta = parseInt(businessConfig?.afip?.puntoVenta || 1, 10) || 1;
   const ptoVtaStr = String(configuredPuntoVenta).padStart(5, '0');
 
@@ -528,12 +534,15 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
     // Importe Neto (Base imponible)
     const neto = Math.max(0, bruto - totalDiscounts);
 
-    // Ajuste de IVA según condición si es Factura A vs Factura B / Presupuesto
-    const finalIva = (selectedDocType === 'FACTURA_A') ? (neto * 0.21) : 0;
+    // Ajuste de IVA según alícuota real de cada ítem (con descuento global prorrateado) para Factura A
+    const globalDiscountFactor = Math.max(0, 1 - globalDiscountsPercent / 100);
+    const finalIva = (selectedDocType === 'FACTURA_A')
+      ? Math.round(totalIva * globalDiscountFactor * 100) / 100
+      : 0;
 
     // Total final
-    const totalConIva = Math.round(neto + finalIva);
-    const saldoPendiente = Math.max(0, totalConIva - advancePayment);
+    const totalConIva = Math.round((neto + finalIva) * 100) / 100;
+    const saldoPendiente = Math.max(0, Math.round((totalConIva - advancePayment) * 100) / 100);
 
     return {
       bruto,
@@ -619,9 +628,11 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
         skipLocalStockUpdate: !docDef.affectsStock
       };
 
-      // 2. Registrar en PostgreSQL (esperando confirmación idempotente) y actualizar estado local
+      // 2. Si es Factura A/B/C oficial -> solicitar CAE REAL en ARCA (WSFEv1); si es no fiscal -> registrar en PostgreSQL directo
       let persistedSale = salePayload;
-      if (typeof recordSaleAsync === 'function') {
+      if (isFiscal && typeof emitFiscalSaleAsync === 'function') {
+        persistedSale = await emitFiscalSaleAsync(salePayload);
+      } else if (typeof recordSaleAsync === 'function') {
         persistedSale = await recordSaleAsync(salePayload);
       } else if (typeof recordSale === 'function') {
         persistedSale = recordSale(salePayload);
@@ -703,7 +714,7 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
                   ? (isLight ? 'bg-emerald-50 text-emerald-700 border-emerald-300 font-bold' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30')
                   : (isLight ? 'bg-amber-50 text-amber-700 border-amber-300 font-bold' : 'bg-amber-500/20 text-amber-300 border-amber-500/30')
               }`}>
-                {isAfipConfigured ? `ARCA Activo • PV ${ptoVtaStr}` : 'ARCA No configurado'}
+                {isAfipConfigured ? `ARCA ${arcaEnvLabel} • PV ${ptoVtaStr}` : 'ARCA No configurado'}
               </span>
             </h2>
             <p className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-zinc-400'}`}>
@@ -1992,7 +2003,7 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
         <OfficialFiscalInvoice
           voucher={emittedVoucher}
           businessConfig={businessConfig}
-          autoPrint={optionPrint}
+          autoPrint={false}
           onClose={() => {
             setEmittedVoucher(null);
             resetForm();

@@ -5,14 +5,19 @@ import {
   Printer, 
   Download, 
   MessageSquare, 
+  Mail,
   X, 
   CheckCircle2, 
   ShieldCheck, 
   FileText, 
   Receipt,
   Copy,
-  Check
+  Check,
+  RefreshCw,
+  Send
 } from 'lucide-react';
+import { generateInvoicePdf } from '../../utils/invoicePdfGenerator';
+import { sendWhatsAppDocument, sendInvoiceEmail } from '../../services/api';
 
 /**
  * Mapeo de Códigos de Comprobantes según tablas oficiales de AFIP / ARCA
@@ -144,6 +149,27 @@ export default function OfficialFiscalInvoice({
   const [viewMode, setViewMode] = useState(initialViewMode); // 'a4' | 'ticket'
   const [copiedCae, setCopiedCae] = useState(false);
   const autoPrintedRef = useRef(false);
+  const qrContainerRef = useRef(null);
+
+  // Estados para PDF, WhatsApp PDF y Email PDF
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [showWaModal, setShowWaModal] = useState(false);
+  const [waPhoneInput, setWaPhoneInput] = useState(voucher?.customer?.phone || '');
+  const [waMessageInput, setWaMessageInput] = useState('');
+  const [isSendingWa, setIsSendingWa] = useState(false);
+
+  const [showEmailModal, setShowEmailModal] = useState(false);
+  const [emailToInput, setEmailToInput] = useState(voucher?.customer?.email || '');
+  const [emailSubjectInput, setEmailSubjectInput] = useState('');
+  const [emailBodyInput, setEmailBodyInput] = useState('');
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
+
+  const [actionFeedback, setActionFeedback] = useState(null); // { type: 'success'|'error'|'info', text: '' }
+
+  const showFeedback = (type, text) => {
+    setActionFeedback({ type, text });
+    setTimeout(() => setActionFeedback(null), 5000);
+  };
 
   // Disparar impresión segura una vez que el DOM y fuentes/SVG hayan pintado completamente
   const triggerSafePrint = () => {
@@ -314,6 +340,161 @@ export default function OfficialFiscalInvoice({
     triggerSafePrint();
   };
 
+  const buildPdfObject = async () => {
+    const svgEl = qrContainerRef.current ? qrContainerRef.current.querySelector('svg') : null;
+    return await generateInvoicePdf({
+      voucher,
+      docMeta,
+      businessInfo: {
+        fantasyName,
+        legalName,
+        cuitEmisor,
+        iibb,
+        address,
+        city,
+        state,
+        phone: contact.technicalWhatsapp || contact.supportPhone || '+54 9 223 544-4991',
+        ivaCondition,
+        startActivityDate
+      },
+      fullDocNumber,
+      ptoVtaStr,
+      nroCmpStr,
+      emissionDateStr,
+      emissionTimeStr,
+      customerInfo: {
+        name: customerName,
+        docType: customerDocType,
+        docNumber: customerDocNumber,
+        taxCondition: customerTaxCondition,
+        address: customerAddress,
+        paymentMethod
+      },
+      ivaBreakdown,
+      totals: {
+        total,
+        subtotal,
+        discountAmount,
+        advancePayment,
+        cashCollected
+      },
+      caeInfo: {
+        isFiscal,
+        hasRealCae,
+        caeNumber,
+        caeVtoStr
+      },
+      viewMode,
+      qrSvgElement: svgEl
+    });
+  };
+
+  const handleDownloadPdf = async () => {
+    setIsGeneratingPdf(true);
+    try {
+      const { doc, fileName } = await buildPdfObject();
+      doc.save(fileName);
+      showFeedback('success', `✅ PDF descargado: ${fileName}`);
+    } catch (err) {
+      showFeedback('error', 'Error al generar PDF: ' + err.message);
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
+  const buildDefaultShareMessage = () => (
+    `¡Hola ${customerName}! 👋 Te enviamos tu ${docMeta.label} N° ${fullDocNumber} de *${fantasyName}* en formato PDF.\n\n` +
+    `📄 *Comprobante:* ${fullDocNumber}\n` +
+    `💰 *Total:* $${total.toLocaleString('es-AR')}\n` +
+    (advancePayment > 0 ? `💵 *Seña imputada:* -$${advancePayment.toLocaleString('es-AR')} | *Saldo abonado:* $${cashCollected.toLocaleString('es-AR')}\n` : '') +
+    (hasRealCae ? `🛡️ *CAE:* ${caeNumber} (Vto: ${caeVtoStr})\n` : '') +
+    `📍 ${address}, ${city}\n\n` +
+    `¡Muchas gracias por tu confianza!`
+  );
+
+  const handleOpenWaModal = () => {
+    setWaPhoneInput(customer.phone || '');
+    setWaMessageInput(buildDefaultShareMessage());
+    setShowWaModal(true);
+  };
+
+  const handleSendWhatsAppPdf = async () => {
+    const cleanPhone = cleanNum(waPhoneInput);
+    if (!cleanPhone || cleanPhone.length < 8) {
+      showFeedback('error', 'Ingresá un número de WhatsApp válido del cliente.');
+      return;
+    }
+    setIsSendingWa(true);
+    try {
+      const { doc, base64, fileName } = await buildPdfObject();
+      const res = await sendWhatsAppDocument({
+        phone: cleanPhone,
+        pdfBase64: base64,
+        fileName,
+        caption: waMessageInput,
+        customerName
+      });
+
+      if (res?.success) {
+        setShowWaModal(false);
+        showFeedback('success', `✅ Comprobante PDF enviado por WhatsApp a ${waPhoneInput}.`);
+      } else {
+        // Fallback: descargar el PDF y abrir WhatsApp Web para adjuntar
+        doc.save(fileName);
+        const waFullPhone = cleanPhone.startsWith('549') ? cleanPhone : (cleanPhone.startsWith('54') ? '549' + cleanPhone.slice(2) : '549' + cleanPhone);
+        window.open(`https://wa.me/${waFullPhone}?text=${encodeURIComponent(waMessageInput)}`, '_blank', 'noopener,noreferrer');
+        setShowWaModal(false);
+        showFeedback('info', `ℹ️ WhatsApp directo no vinculado (${res?.error || 'sin sesión'}). Se descargó ${fileName} y se abrió WhatsApp Web.`);
+      }
+    } catch (err) {
+      showFeedback('error', 'Error enviando por WhatsApp: ' + err.message);
+    } finally {
+      setIsSendingWa(false);
+    }
+  };
+
+  const handleOpenEmailModal = () => {
+    setEmailToInput(customer.email || '');
+    setEmailSubjectInput(`${docMeta.label} N° ${fullDocNumber} - ${fantasyName}`);
+    setEmailBodyInput(buildDefaultShareMessage().replace(/\*/g, ''));
+    setShowEmailModal(true);
+  };
+
+  const handleSendEmailPdf = async () => {
+    const cleanEmail = String(emailToInput || '').trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      showFeedback('error', 'Ingresá una dirección de correo electrónico válida.');
+      return;
+    }
+    setIsSendingEmail(true);
+    try {
+      const { doc, base64, fileName } = await buildPdfObject();
+      const res = await sendInvoiceEmail({
+        to: cleanEmail,
+        subject: emailSubjectInput,
+        text: emailBodyInput,
+        pdfBase64: base64,
+        fileName
+      });
+
+      if (res?.success) {
+        setShowEmailModal(false);
+        showFeedback('success', `✅ Comprobante PDF enviado por mail a ${cleanEmail}.`);
+      } else {
+        // Fallback: descargar PDF y abrir cliente de correo prellenado
+        doc.save(fileName);
+        const mailto = `mailto:${encodeURIComponent(cleanEmail)}?subject=${encodeURIComponent(emailSubjectInput)}&body=${encodeURIComponent(emailBodyInput)}`;
+        window.location.href = mailto;
+        setShowEmailModal(false);
+        showFeedback('info', `ℹ️ Se descargó ${fileName} y se abrió tu cliente de correo listo para adjuntar.`);
+      }
+    } catch (err) {
+      showFeedback('error', 'Error enviando por mail: ' + err.message);
+    } finally {
+      setIsSendingEmail(false);
+    }
+  };
+
   const dynamicPageStyle = viewMode === 'ticket'
     ? '@media print { @page { size: 80mm auto; margin: 2mm; } }'
     : '@media print { @page { size: A4 portrait; margin: 8mm 10mm; } }';
@@ -394,30 +575,42 @@ export default function OfficialFiscalInvoice({
             <button
               type="button"
               onClick={handlePrint}
-              className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-md transition-all"
+              className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-md transition-all"
             >
               <Printer className="w-4 h-4" />
               <span>Imprimir</span>
             </button>
 
-            {customer.phone && (
-              <a
-                href={`https://wa.me/549${cleanNum(customer.phone)}?text=${encodeURIComponent(
-                  `¡Hola ${customerName}! 👋 Te enviamos tu ${docMeta.label} N° ${fullDocNumber} de *${fantasyName}*:\n\n` +
-                  `📄 *Comprobante:* ${fullDocNumber}\n` +
-                  `💰 *Total:* $${total.toLocaleString('es-AR')}\n` +
-                  (hasRealCae ? `🛡️ *CAE:* ${caeNumber} (Vto: ${caeVtoStr})\n` : '') +
-                  `📍 ${address}, ${city}\n\n` +
-                  `¡Muchas gracias por tu compra!`
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-3.5 py-1.5 rounded-xl bg-emerald-700/80 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer border border-emerald-500/40"
-              >
-                <MessageSquare className="w-4 h-4" />
-                <span className="hidden sm:inline">WhatsApp</span>
-              </a>
-            )}
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={isGeneratingPdf}
+              className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-md transition-all disabled:opacity-50"
+              title="Descargar comprobante en PDF"
+            >
+              {isGeneratingPdf ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span className="hidden sm:inline">PDF</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenWaModal}
+              className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer border border-emerald-500/40 transition-all"
+              title="Enviar comprobante en PDF por WhatsApp"
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span className="hidden sm:inline">WhatsApp PDF</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenEmailModal}
+              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer border border-indigo-400/40 transition-all"
+              title="Enviar comprobante en PDF por Email"
+            >
+              <Mail className="w-4 h-4" />
+              <span className="hidden sm:inline">Mail PDF</span>
+            </button>
 
             {typeof onNewSale === 'function' && (
               <button
@@ -439,6 +632,20 @@ export default function OfficialFiscalInvoice({
             </button>
           </div>
         </div>
+
+        {/* FEEDBACK DE ACCIONES (OCULTO AL IMPRIMIR) */}
+        {actionFeedback && (
+          <div className={`px-5 py-2.5 text-xs font-semibold flex items-center justify-between print:hidden ${
+            actionFeedback.type === 'success'
+              ? 'bg-emerald-950 text-emerald-200 border-b border-emerald-700'
+              : actionFeedback.type === 'error'
+                ? 'bg-rose-950 text-rose-200 border-b border-rose-700'
+                : 'bg-sky-950 text-sky-200 border-b border-sky-700'
+          }`}>
+            <span>{actionFeedback.text}</span>
+            <button type="button" onClick={() => setActionFeedback(null)} className="ml-3 opacity-70 hover:opacity-100 cursor-pointer">✕</button>
+          </div>
+        )}
 
         {/* ================================================================ */}
         {/* VISTA 1: FORMATO HOJA A4 OFICIAL AFIP (ESTÁNDAR COMPROBANTES)    */}
@@ -698,7 +905,7 @@ export default function OfficialFiscalInvoice({
                   <>
                     {/* CÓDIGO QR REGLAMENTARIO DE AFIP (RG 4892) */}
                     <div className="flex items-center gap-4">
-                      <div className="p-1.5 bg-white border border-slate-300 rounded-md shrink-0 shadow-2xs">
+                      <div ref={qrContainerRef} className="p-1.5 bg-white border border-slate-300 rounded-md shrink-0 shadow-2xs">
                         <QRCodeSVG 
                           value={qrUrl} 
                           size={92} 
@@ -859,7 +1066,7 @@ export default function OfficialFiscalInvoice({
                 {isFiscal && hasRealCae && qrUrl ? (
                   <>
                     <div className="flex justify-center">
-                      <div className="p-1.5 bg-white border border-slate-300 rounded shadow-2xs">
+                      <div ref={qrContainerRef} className="p-1.5 bg-white border border-slate-300 rounded shadow-2xs">
                         <QRCodeSVG 
                           value={qrUrl} 
                           size={108} 
@@ -898,6 +1105,131 @@ export default function OfficialFiscalInvoice({
         )}
 
       </div>
+
+      {/* SUBMODAL: ENVIAR PDF POR WHATSAPP */}
+      {showWaModal && (
+        <div className="fixed inset-0 z-[10000] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 print:hidden">
+          <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 text-white p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="w-5 h-5 text-emerald-400" />
+                <h4 className="font-bold text-sm">Enviar Comprobante PDF por WhatsApp</h4>
+              </div>
+              <button type="button" onClick={() => setShowWaModal(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-300 mb-1">WhatsApp del Cliente:</label>
+                <input
+                  type="text"
+                  value={waPhoneInput}
+                  onChange={(e) => setWaPhoneInput(e.target.value)}
+                  placeholder="Ej: 2235444991"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-300 mb-1">Mensaje que acompaña al PDF:</label>
+                <textarea
+                  rows={5}
+                  value={waMessageInput}
+                  onChange={(e) => setWaMessageInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white outline-none focus:border-emerald-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowWaModal(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isSendingWa}
+                onClick={handleSendWhatsAppPdf}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isSendingWa ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                <span>{isSendingWa ? 'Enviando PDF...' : 'Enviar PDF por WhatsApp'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUBMODAL: ENVIAR PDF POR EMAIL */}
+      {showEmailModal && (
+        <div className="fixed inset-0 z-[10000] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 print:hidden">
+          <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 text-white p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Mail className="w-5 h-5 text-indigo-400" />
+                <h4 className="font-bold text-sm">Enviar Comprobante PDF por Mail</h4>
+              </div>
+              <button type="button" onClick={() => setShowEmailModal(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-300 mb-1">Email del Cliente:</label>
+                <input
+                  type="email"
+                  value={emailToInput}
+                  onChange={(e) => setEmailToInput(e.target.value)}
+                  placeholder="cliente@correo.com"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-300 mb-1">Asunto:</label>
+                <input
+                  type="text"
+                  value={emailSubjectInput}
+                  onChange={(e) => setEmailSubjectInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-300 mb-1">Mensaje:</label>
+                <textarea
+                  rows={4}
+                  value={emailBodyInput}
+                  onChange={(e) => setEmailBodyInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowEmailModal(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isSendingEmail}
+                onClick={handleSendEmailPdf}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isSendingEmail ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                <span>{isSendingEmail ? 'Enviando PDF...' : 'Enviar PDF por Mail'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 

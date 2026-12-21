@@ -282,6 +282,53 @@ export async function sendWhatsAppMessage(rawPhone, text, customerName = '') {
   }
 }
 
+export async function sendWhatsAppDocument(rawPhone, pdfBase64, fileName = 'Comprobante.pdf', caption = '', customerName = '') {
+  const clean = formatArPhone(rawPhone);
+  const safeCaption = String(caption || '');
+  const safeFileName = String(fileName || 'Comprobante.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
+
+  if (connectionStatus !== 'connected' || !sock) {
+    throw new Error('WhatsApp no está vinculado. Escaneá el QR en Configuración primero.');
+  }
+  if (!clean || clean.length < 10) {
+    throw new Error('Número de teléfono inválido.');
+  }
+  if (!pdfBase64) {
+    throw new Error('Falta el archivo PDF para enviar.');
+  }
+
+  const cleanBase64 = String(pdfBase64).replace(/^data:application\/pdf;base64,/, '');
+  const pdfBuffer = Buffer.from(cleanBase64, 'base64');
+  const jid = `${clean}@s.whatsapp.net`;
+
+  try {
+    const result = await sock.sendMessage(jid, {
+      document: pdfBuffer,
+      mimetype: 'application/pdf',
+      fileName: safeFileName,
+      caption: safeCaption
+    });
+    const messageId = result?.key?.id || null;
+    if (poolRef) {
+      poolRef.query(
+        `INSERT INTO whatsapp_logs (message_id, phone, customer_name, message, status, error_message)
+         VALUES ($1, $2, $3, $4, 'sent', '')`,
+        [messageId, clean, String(customerName || ''), `[PDF: ${safeFileName}] ${safeCaption}`]
+      ).catch(() => {});
+    }
+    return { ok: true, to: clean, messageId, fileName: safeFileName };
+  } catch (err) {
+    if (poolRef) {
+      poolRef.query(
+        `INSERT INTO whatsapp_logs (message_id, phone, customer_name, message, status, error_message)
+         VALUES ($1, $2, $3, $4, 'failed', $5)`,
+        [null, clean, String(customerName || ''), `[PDF: ${safeFileName}] ${safeCaption}`, err.message || 'Error al enviar PDF']
+      ).catch(() => {});
+    }
+    throw err;
+  }
+}
+
 export async function getWhatsAppHistory(limit = 100) {
   if (!poolRef) return [];
   try {

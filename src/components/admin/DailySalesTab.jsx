@@ -69,8 +69,9 @@ export default function DailySalesTab() {
   const [editingSaleDoc, setEditingSaleDoc] = useState(null);
 
   // Formulario de nueva venta manual
+  const [isSavingManual, setIsSavingManual] = useState(false);
   const [manualForm, setManualForm] = useState({
-    documentType: 'factura_b',
+    documentType: 'ticket_x',
     documentNumber: '',
     customerName: '',
     customerPhone: '',
@@ -232,59 +233,73 @@ export default function DailySalesTab() {
     };
   }, [filteredSales]);
 
-  // Manejo de guardado de venta manual
+  // Manejo de guardado de venta manual (con bloqueo contra doble clic)
   const handleSaveManualSale = (e) => {
     e.preventDefault();
+    if (isSavingManual) return;
     const amountNum = Number(manualForm.amount);
     if (!amountNum || amountNum <= 0) return;
 
-    const docTypeObj = DOCUMENT_TYPES.find(d => d.id === manualForm.documentType) || DOCUMENT_TYPES[1];
-    const generatedNumber = manualForm.documentNumber.trim() || 
-      `#${docTypeObj.prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const isFiscalDoc = ['factura_a', 'factura_b', 'factura_c'].includes(String(manualForm.documentType || '').toLowerCase());
+    if (isFiscalDoc) {
+      const ok = window.confirm(
+        '⚠️ Las Facturas Fiscales A/B/C con CAE de ARCA deben emitirse desde el módulo POS.\n\n¿Deseás registrar este movimiento manualmente solo como registro interno (sin CAE)?'
+      );
+      if (!ok) return;
+    }
 
-    const salePayload = {
-      documentType: manualForm.documentType,
-      documentNumber: generatedNumber,
-      ticketNumber: generatedNumber,
-      total: amountNum,
-      subtotal: amountNum,
-      discountAmount: 0,
-      paymentMethod: manualForm.paymentMethod,
-      customer: {
-        name: manualForm.customerName.trim() || 'Consumidor Final',
-        phone: manualForm.customerPhone.trim() || '',
-        docType: manualForm.customerDocType,
-        docNumber: manualForm.customerDocNumber.trim(),
-        taxCondition: manualForm.taxCondition
-      },
-      items: [
-        {
-          id: `item-${Date.now()}`,
-          name: manualForm.concept.trim() || 'Venta / Servicio Mostrador',
-          quantity: 1,
-          price: amountNum
-        }
-      ],
-      notes: manualForm.notes.trim(),
-      seller: 'Administración Montec',
-      createdAt: new Date().toISOString()
-    };
+    setIsSavingManual(true);
+    try {
+      const docTypeObj = DOCUMENT_TYPES.find(d => d.id === manualForm.documentType) || DOCUMENT_TYPES[0];
+      const generatedNumber = manualForm.documentNumber.trim() || 
+        `#${docTypeObj.prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
 
-    recordSale(salePayload);
-    setIsNewSaleModalOpen(false);
-    setManualForm({
-      documentType: 'factura_b',
-      documentNumber: '',
-      customerName: '',
-      customerPhone: '',
-      customerDocType: 'DNI',
-      customerDocNumber: '',
-      taxCondition: 'Consumidor Final',
-      concept: 'Venta de Accesorios / Servicios',
-      amount: '',
-      paymentMethod: 'Efectivo',
-      notes: ''
-    });
+      const salePayload = {
+        documentType: manualForm.documentType,
+        documentNumber: generatedNumber,
+        ticketNumber: generatedNumber,
+        total: amountNum,
+        subtotal: amountNum,
+        discountAmount: 0,
+        paymentMethod: manualForm.paymentMethod,
+        customer: {
+          name: manualForm.customerName.trim() || 'Consumidor Final',
+          phone: manualForm.customerPhone.trim() || '',
+          docType: manualForm.customerDocType,
+          docNumber: manualForm.customerDocNumber.trim(),
+          taxCondition: manualForm.taxCondition
+        },
+        items: [
+          {
+            id: `item-${Date.now()}`,
+            name: manualForm.concept.trim() || 'Venta / Servicio Mostrador',
+            quantity: 1,
+            price: amountNum
+          }
+        ],
+        notes: manualForm.notes.trim(),
+        seller: 'Administración Montec',
+        createdAt: new Date().toISOString()
+      };
+
+      recordSale(salePayload);
+      setIsNewSaleModalOpen(false);
+      setManualForm({
+        documentType: 'ticket_x',
+        documentNumber: '',
+        customerName: '',
+        customerPhone: '',
+        customerDocType: 'DNI',
+        customerDocNumber: '',
+        taxCondition: 'Consumidor Final',
+        concept: 'Venta de Accesorios / Servicios',
+        amount: '',
+        paymentMethod: 'Efectivo',
+        notes: ''
+      });
+    } finally {
+      setIsSavingManual(false);
+    }
   };
 
   // Manejo de actualización de comprobante

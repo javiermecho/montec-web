@@ -2215,6 +2215,73 @@ export function DataProvider({ children }) {
     return await persistPromise;
   };
 
+  /**
+   * Emite una Factura A/B/C REAL en ARCA (WSFEv1) y sincroniza la venta oficial en estado local.
+   * Si ARCA rechaza, lanza Error sin descontar stock ni registrar la venta.
+   */
+  const emitFiscalSaleAsync = async (saleData) => {
+    const clientRequestId = saleData.clientRequestId || generateClientRequestId();
+    const docType = normalizeDocType(saleData.documentType || 'factura_c');
+    const numericTotal = Number(saleData.total) || 0;
+    const numericAdvance = Number(saleData.advancePayment) || 0;
+    const numericCashCollected = saleData.cashCollected !== undefined && saleData.cashCollected !== null
+      ? Number(saleData.cashCollected)
+      : Math.max(0, numericTotal - numericAdvance);
+    const puntoVenta = parseInt(saleData.puntoVenta || businessConfig?.afip?.puntoVenta || 1, 10) || 1;
+
+    const res = await api.emitAfipInvoice({
+      clientRequestId,
+      documentType: docType,
+      puntoVenta,
+      items: saleData.items || [],
+      subtotal: Number(saleData.subtotal || numericTotal) || 0,
+      discount: Number(saleData.discountAmount) || 0,
+      total: numericTotal,
+      advancePayment: numericAdvance,
+      cashCollected: numericCashCollected,
+      orderRef: saleData.orderRef || null,
+      notes: saleData.notes || '',
+      paymentMethod: saleData.paymentMethod || 'Efectivo',
+      customer: saleData.customer || {},
+      seller: saleData.seller || 'Mostrador Montec'
+    });
+
+    if (!res?.success || !res.data?.sale) {
+      throw new Error(res?.error || 'ARCA no autorizó el comprobante.');
+    }
+
+    const officialSale = { ...res.data.sale, pendingSync: false };
+
+    // Descontar stock local únicamente tras aprobación real de ARCA
+    if (!saleData.skipLocalStockUpdate && Array.isArray(saleData.items) && saleData.items.length > 0) {
+      setInventory(prev => {
+        return prev.map(prod => {
+          const soldItem = saleData.items.find(it => !it.isService && (it.productId === prod.id || it.id === prod.id || (it.sku && it.sku === prod.sku)));
+          if (soldItem) {
+            const qty = Number(soldItem.quantity) || 1;
+            return { ...prod, stock: Math.max(0, (prod.stock || 0) - qty) };
+          }
+          return prod;
+        });
+      });
+    }
+
+    setSales(prev => {
+      const filtered = prev.filter(s =>
+        s.id !== officialSale.id &&
+        (!officialSale.clientRequestId || s.clientRequestId !== officialSale.clientRequestId)
+      );
+      const updated = [officialSale, ...filtered];
+      try {
+        localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(updated));
+      } catch (e) {}
+      return updated;
+    });
+
+    saveClientToPadron(officialSale.customer);
+    return officialSale;
+  };
+
   const updateSale = (saleId, updatedFields) => {
     if (updatedFields.customer) {
       saveClientToPadron(updatedFields.customer);
@@ -3407,6 +3474,7 @@ export function DataProvider({ children }) {
       sales,
       recordSale,
       recordSaleAsync,
+      emitFiscalSaleAsync,
       updateSale,
       recordUnifiedDelivery,
       deleteSale,

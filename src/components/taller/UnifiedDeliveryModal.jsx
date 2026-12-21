@@ -124,6 +124,8 @@ function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
   const [completedSale, setCompletedSale] = useState(null);       // Datos del cobro finalizado
   const [showInvoiceModal, setShowInvoiceModal] = useState(false); // Modal de facturación abierto
   const [showFiscalInvoiceModal, setShowFiscalInvoiceModal] = useState(false); // Factura normalizada ARCA
+  const [emittedFiscalVoucher, setEmittedFiscalVoucher] = useState(null); // Comprobante real recién emitido para mostrar en ventana
+  const [pendingClosePayload, setPendingClosePayload] = useState(null); // Payload listo para cerrar entrega al cerrar la boleta
   const [invoiceCompleted, setInvoiceCompleted] = useState(false); // Factura emitida
   const [showZeroCostConfirm, setShowZeroCostConfirm] = useState(false); // Confirmación $0
   const [showBypassInvoiceConfirm, setShowBypassInvoiceConfirm] = useState(false); // Confirmación de entrega sin factura fiscal
@@ -346,11 +348,15 @@ function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
     }
 
     setCompletedSale(payload);
+    setEmittedFiscalVoucher({
+      ...emittedSale,
+      orderRef: emittedSale?.orderRef || order.orderNumber,
+      deviceModel: emittedSale?.deviceModel || `${order.device?.brand || ''} ${order.device?.model || ''}`.trim(),
+      deviceImei: emittedSale?.deviceImei || order.device?.imei || ''
+    });
+    setPendingClosePayload(payload);
+    setShowFiscalInvoiceModal(true);
     showToast(`✅ Comprobante ${invoiceNum} emitido y orden marcada como ENTREGADA.`, 'success', 5000);
-
-    if (onDelivered) {
-      onDelivered(order.id, payload);
-    }
   };
 
   // ─── FLUJO PRINCIPAL: FINALIZAR ENTREGA Y COBRO ───────────────
@@ -499,7 +505,14 @@ function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
     }
 
     const cleanAfipCuit = String(businessConfig?.business?.cuit || businessConfig?.afip?.cuit || '').replace(/[^0-9]/g, '');
-    const isAfipReady = businessConfig?.afip?.status === 'active' && cleanAfipCuit.length === 11;
+    const hasArcaCerts = Boolean(
+      businessConfig?.afip?.hasEnvCertificates ||
+      (businessConfig?.afip?.hasCertificate && businessConfig?.afip?.hasPrivateKey)
+    );
+    const isAfipReady = businessConfig?.afip?.status === 'active' && cleanAfipCuit.length === 11 && hasArcaCerts;
+    const defaultFiscalDoc = String(businessConfig?.business?.ivaCondition || '').toLowerCase().includes('monotrib')
+      ? 'FACTURA_C'
+      : 'FACTURA_B';
 
     return {
       client: {
@@ -514,7 +527,7 @@ function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
       items,
       paymentMethod: paymentMethodToLabel[payload.paymentMethod] || 'Efectivo',
       notes: `Entrega de reparación - Orden ${payload.orderNumber}.${depositPaid > 0 ? ` Seña previa imputada: $${depositPaid.toLocaleString('es-AR')}.` : ''} ${payload.notes || ''}`.trim(),
-      documentType: isAfipReady ? 'FACTURA_B' : 'TICKET_X',
+      documentType: isAfipReady ? defaultFiscalDoc : 'TICKET_X',
       // Imputamos la seña previa para que el POS emita por el total pero asiente en Caja Diaria únicamente el saldo cobrado hoy
       advancePayment: depositPaid,
       orderRef: payload.orderNumber
@@ -1550,12 +1563,20 @@ function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
           />
         )}
 
-        {/* MODAL DE FACTURA OFICIAL ARCA (AFIP) */}
-        {showFiscalInvoiceModal && completedSale && (
+        {/* MODAL DE FACTURA OFICIAL ARCA (AFIP) CON OPCIONES IMPRIMIR / PDF / WHATSAPP / MAIL */}
+        {showFiscalInvoiceModal && (emittedFiscalVoucher || completedSale) && (
           <OfficialFiscalInvoice
-            voucher={buildVoucherFromCompletedSale()}
+            voucher={emittedFiscalVoucher || buildVoucherFromCompletedSale()}
             businessConfig={businessConfig}
-            onClose={() => setShowFiscalInvoiceModal(false)}
+            onClose={() => {
+              setShowFiscalInvoiceModal(false);
+              setEmittedFiscalVoucher(null);
+              if (pendingClosePayload && onDelivered) {
+                const p = pendingClosePayload;
+                setPendingClosePayload(null);
+                onDelivered(order.id, p);
+              }
+            }}
           />
         )}
 

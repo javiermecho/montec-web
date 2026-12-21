@@ -441,9 +441,9 @@ export async function saveBusinessConfig(config) {
 }
 
 /**
- * Prueba la conexión y autenticación con WSAA / WSFE de ARCA (AFIP)
+ * Prueba REAL de conexión y autenticación con WSAA / WSFEv1 de ARCA (AFIP)
  */
-export async function testAfipConnection(afipData) {
+export async function testAfipConnection(afipData = {}) {
   const res = await request('/afip/test-connection', {
     method: 'POST',
     body: JSON.stringify(afipData)
@@ -452,10 +452,10 @@ export async function testAfipConnection(afipData) {
 }
 
 /**
- * Activa o renueva los certificados de ARCA con el Robot automático
+ * Genera una clave privada RSA 2048 (guardada cifrada en PostgreSQL) y un pedido CSR (.csr) para ARCA
  */
-export async function activateAfipRobot(data) {
-  const res = await request('/afip/robot-activate', {
+export async function generateAfipCsr(data) {
+  const res = await request('/afip/generate-csr', {
     method: 'POST',
     body: JSON.stringify(data)
   });
@@ -463,12 +463,56 @@ export async function activateAfipRobot(data) {
 }
 
 /**
+ * Sube y valida el certificado (.crt) y opcionalmente la clave privada (.key) de ARCA
+ */
+export async function uploadAfipCertificate(data) {
+  const res = await request('/afip/upload-certificate', {
+    method: 'POST',
+    body: JSON.stringify(data)
+  });
+  return res;
+}
+
+/**
+ * Emite una Factura A/B/C REAL en ARCA (WSFEv1 FECAESolicitar) y la registra en PostgreSQL
+ */
+export async function emitAfipInvoice(invoiceData) {
+  const res = await request('/afip/emit', {
+    method: 'POST',
+    body: JSON.stringify(invoiceData)
+  });
+  return res;
+}
+
+/**
+ * Envía un comprobante PDF adjunto por WhatsApp (Baileys)
+ */
+export async function sendWhatsAppDocument({ phone, pdfBase64, fileName, caption, customerName }) {
+  const res = await request('/whatsapp/send-document', {
+    method: 'POST',
+    body: JSON.stringify({ phone, pdfBase64, fileName, caption, customerName })
+  });
+  return res;
+}
+
+/**
+ * Envía un comprobante PDF adjunto por Email (SMTP)
+ */
+export async function sendInvoiceEmail({ to, subject, text, pdfBase64, fileName }) {
+  const res = await request('/afip/send-email', {
+    method: 'POST',
+    body: JSON.stringify({ to, subject, text, pdfBase64, fileName })
+  });
+  return res;
+}
+
+/**
  * Desactiva la Facturación Electrónica de ARCA
  */
-export async function deactivateAfip() {
+export async function deactivateAfip(options = {}) {
   const res = await request('/afip/deactivate', {
     method: 'POST',
-    body: JSON.stringify({})
+    body: JSON.stringify(options)
   });
   return res;
 }
@@ -650,6 +694,12 @@ export const api = {
   getBusinessConfig,
   saveBusinessConfig,
   testAfipConnection,
+  generateAfipCsr,
+  uploadAfipCertificate,
+  emitAfipInvoice,
+  sendWhatsAppDocument,
+  sendInvoiceEmail,
+  deactivateAfip,
   lookupPadron,
   savePadronClient,
   getGastos,

@@ -239,6 +239,7 @@ export const WORKSHOP_TABS = [
 export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose, isEmbedded = false, onDeliverOrder = null, onOpenDailyCash = null }) {
   const { 
     orders, 
+    sales = [],
     updateRepairOrder,
     updateOrderCustomer,
     updateOrderPartCost,
@@ -260,6 +261,40 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
   const effectiveIsAdmin = Boolean(isAdmin || isAdminAuthenticated || currentUser?.role === 'admin');
 
   const isLight = panelTheme === 'light';
+
+  const resolveVoucherForOrder = (order) => {
+    if (!order) return null;
+    const targetOrderNum = String(order.orderNumber || '').trim();
+    const targetFactNum = String(order.facturaNumero || order.service?.facturaNumero || '').trim();
+
+    // Priorizar el comprobante real persistido en PostgreSQL (conserva CAE, caeVto, puntoVenta y documentType reales)
+    const realSale = (sales || []).find(s => {
+      if (!s || s.isBudget || s.isDeposit || s.source === 'taller_deposit') return false;
+      const docType = String(s.documentType || '').toLowerCase();
+      if (docType === 'presupuesto' || docType === 'recibo') return false;
+      if (targetFactNum && (s.documentNumber === targetFactNum || s.ticketNumber === targetFactNum)) return true;
+      if (targetOrderNum && s.orderRef && String(s.orderRef).trim() === targetOrderNum) return true;
+      return targetOrderNum && Array.isArray(s.items) && s.items.some(it => String(it.name || '').includes(`Orden ${targetOrderNum}`));
+    });
+
+    if (realSale) {
+      return {
+        ...realSale,
+        orderRef: realSale.orderRef || order.orderNumber,
+        deviceModel: realSale.deviceModel || `${order.device?.brand || ''} ${order.device?.model || ''}`.trim(),
+        deviceImei: realSale.deviceImei || order.device?.imei || ''
+      };
+    }
+
+    const fallback = buildVoucherFromOrder(order);
+    const ptoVta = parseInt(businessConfig?.afip?.puntoVenta || 1, 10) || 1;
+    if (fallback && !order.facturaNumero && !order.service?.facturaNumero) {
+      const orderDigits = (order.orderNumber || '').replace(/[^0-9]/g, '') || '1';
+      fallback.puntoVenta = ptoVta;
+      fallback.documentNumber = `${String(ptoVta).padStart(5, '0')}-${orderDigits.padStart(8, '0')}`;
+    }
+    return fallback;
+  };
 
   // Sincronizar órdenes desde PostgreSQL en Railway al abrir el gestor
   useEffect(() => {
@@ -3382,7 +3417,7 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
         )}
         {fiscalInvoiceOrder && (
           <OfficialFiscalInvoice
-            voucher={buildVoucherFromOrder(fiscalInvoiceOrder)}
+            voucher={resolveVoucherForOrder(fiscalInvoiceOrder)}
             businessConfig={businessConfig}
             onClose={() => setFiscalInvoiceOrder(null)}
           />
@@ -3509,7 +3544,7 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
       )}
       {fiscalInvoiceOrder && (
         <OfficialFiscalInvoice
-          voucher={buildVoucherFromOrder(fiscalInvoiceOrder)}
+          voucher={resolveVoucherForOrder(fiscalInvoiceOrder)}
           businessConfig={businessConfig}
           onClose={() => setFiscalInvoiceOrder(null)}
         />

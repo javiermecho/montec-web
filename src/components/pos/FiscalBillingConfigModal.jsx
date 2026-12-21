@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, 
-  Eye, 
-  EyeOff, 
   RefreshCw, 
   CheckCircle2, 
   AlertTriangle, 
@@ -10,15 +8,21 @@ import {
   HelpCircle, 
   Save,
   Trash2,
-  Cpu,
   Building2,
   Receipt,
   Check,
-  Calendar,
-  Sparkles
+  KeyRound,
+  Upload,
+  Download,
+  Wifi
 } from 'lucide-react';
 import { useData } from '../../context/DataContext';
-import { activateAfipRobot, deactivateAfip } from '../../services/api';
+import {
+  generateAfipCsr,
+  uploadAfipCertificate,
+  testAfipConnection,
+  deactivateAfip
+} from '../../services/api';
 
 export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmbedded = false }) {
   const { businessConfig, updateBusinessConfig, panelTheme } = useData();
@@ -35,17 +39,21 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
   const [ivaCondition, setIvaCondition] = useState(business.ivaCondition || 'Monotributo');
   const [puntoVenta, setPuntoVenta] = useState(String(afip.puntoVenta || 1));
 
-  // Estados de Facturación Electrónica ARCA (Robot automático)
-  const [claveFiscalCuit, setClaveFiscalCuit] = useState(afip.claveFiscalCuit || business.cuit || '');
-  const [claveFiscalPassword, setClaveFiscalPassword] = useState(afip.claveFiscalPassword || '');
-  const [showPassword, setShowPassword] = useState(false);
-  
-  const [status, setStatus] = useState(afip.status || 'inactive'); // 'active' | 'inactive' | 'pending'
+  // Estados de Facturación Electrónica ARCA (Certificado .crt + Clave Privada .key)
+  const [environment, setEnvironment] = useState(afip.environment || 'homologacion');
+  const [status, setStatus] = useState(afip.status || 'inactive'); // 'active' | 'inactive'
   const [certificateExpiration, setCertificateExpiration] = useState(afip.certificateExpiration || '');
+  const [hasCertificate, setHasCertificate] = useState(Boolean(afip.hasCertificate || afip.hasEnvCertificates));
+  const [hasPrivateKey, setHasPrivateKey] = useState(Boolean(afip.hasPrivateKey || afip.hasEnvCertificates));
+  const [certPemInput, setCertPemInput] = useState('');
+  const [keyPemInput, setKeyPemInput] = useState('');
+  const [generatedCsrPem, setGeneratedCsrPem] = useState('');
 
   // Estados de feedback
-  const [isRunningRobot, setIsRunningRobot] = useState(false);
-  const [robotProgressText, setRobotProgressText] = useState('');
+  const [isGeneratingCsr, setIsGeneratingCsr] = useState(false);
+  const [isUploadingCert, setIsUploadingCert] = useState(false);
+  const [isTestingConnection, setIsTestingConnection] = useState(false);
+  const [testResult, setTestResult] = useState(null);
   const [toast, setToast] = useState(null); // { type: 'success'|'error', text: '' }
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -62,11 +70,11 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
       setStartActivityDate(businessConfig.business?.startActivityDate || '');
       setIvaCondition(businessConfig.business?.ivaCondition || 'Monotributo');
       setPuntoVenta(String(businessConfig.afip?.puntoVenta || 1));
-      
-      setClaveFiscalCuit(businessConfig.afip?.claveFiscalCuit || businessConfig.business?.cuit || '');
-      setClaveFiscalPassword(businessConfig.afip?.claveFiscalPassword || '');
+      setEnvironment(businessConfig.afip?.environment || 'homologacion');
       setStatus(businessConfig.afip?.status || 'inactive');
       setCertificateExpiration(businessConfig.afip?.certificateExpiration || '');
+      setHasCertificate(Boolean(businessConfig.afip?.hasCertificate || businessConfig.afip?.hasEnvCertificates));
+      setHasPrivateKey(Boolean(businessConfig.afip?.hasPrivateKey || businessConfig.afip?.hasEnvCertificates));
     }
   }, [businessConfig]);
 
@@ -106,11 +114,10 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
         afip: {
           ...(businessConfig?.afip || {}),
           status: status,
+          environment: environment,
           certificateExpiration: certificateExpiration,
           cuit: cleanCuit,
-          puntoVenta: Math.max(1, parseInt(puntoVenta, 10) || 1),
-          claveFiscalCuit: claveFiscalCuit.trim(),
-          claveFiscalPassword: claveFiscalPassword
+          puntoVenta: Math.max(1, parseInt(puntoVenta, 10) || 1)
         }
       };
 
@@ -123,85 +130,160 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
     }
   };
 
-  // Ejecutar Robot de Activación / Renovación de ARCA
-  const handleRunRobot = async () => {
-    const cleanNum = claveFiscalCuit.replace(/[^0-9]/g, '');
-    if (!cleanNum || cleanNum.length !== 11) {
-      showToastMsg('error', 'Por favor ingresá un CUIT/CUIL válido de 11 dígitos.');
-      return;
-    }
-    if (!claveFiscalPassword || claveFiscalPassword.trim().length < 4) {
-      showToastMsg('error', 'Ingresá tu Contraseña / Clave Fiscal de ARCA para que el robot pueda operar.');
+  // Paso 1: Generar clave privada RSA 2048 (cifrada en DB) + descargar CSR para subir a ARCA
+  const handleGenerateCsr = async () => {
+    const cleanNum = cuit.replace(/[^0-9]/g, '');
+    if (cleanNum.length !== 11) {
+      showToastMsg('error', 'Ingresá primero un CUIT válido de 11 dígitos en la columna izquierda.');
       return;
     }
 
-    setIsRunningRobot(true);
-    setRobotProgressText('Iniciando sesión segura en ARCA con Clave Fiscal...');
-
+    setIsGeneratingCsr(true);
     try {
-      setTimeout(() => setRobotProgressText('Validando facultades fiscales y punto de venta...'), 1200);
-      setTimeout(() => setRobotProgressText('Generando y firmando nuevo Certificado Digital X.509...'), 2400);
-      setTimeout(() => setRobotProgressText('Delegando Web Services WSAA y WSFE Facturación Electrónica...'), 3500);
-
-      const res = await activateAfipRobot({
-        cuit: claveFiscalCuit,
-        claveFiscalPassword: claveFiscalPassword,
-        puntoVenta: Math.max(1, parseInt(puntoVenta, 10) || 1),
-        environment: afip.environment || 'produccion'
+      const res = await generateAfipCsr({
+        cuit: cleanNum,
+        organizationName: companyName || 'MONTEC',
+        commonName: `montec-wsfe-${cleanNum}`
       });
 
-      if (res.success) {
-        setStatus('active');
-        if (res.certificateExpiration) {
-          setCertificateExpiration(res.certificateExpiration);
-        }
+      if (res?.success && res.data?.csrPem) {
+        const csrText = res.data.csrPem;
+        setGeneratedCsrPem(csrText);
+        setHasPrivateKey(true);
 
-        updateBusinessConfig({
-          business: {
-            ...(businessConfig?.business || {}),
-            cuit: cuit.trim(),
-            iibb: iibb.trim(),
-            legalName: companyName
-          },
-          afip: {
-            ...(businessConfig?.afip || {}),
-            status: 'active',
-            certificateExpiration: res.certificateExpiration || '',
-            puntoVenta: Math.max(1, parseInt(puntoVenta, 10) || 1),
-            cuit: claveFiscalCuit.trim(),
-            claveFiscalCuit: claveFiscalCuit.trim(),
-            claveFiscalPassword: claveFiscalPassword
-          }
-        });
+        // Descargar automáticamente archivo .csr listo para subir al portal de ARCA
+        const blob = new Blob([csrText], { type: 'application/pkcs10' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `montec_${cleanNum}.csr`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
 
-        showToastMsg('success', '🎉 ¡Certificados de ARCA renovados con éxito! Facturación Electrónica Activa.');
+        showToastMsg('success', `✅ CSR descargado (montec_${cleanNum}.csr). Subilo en ARCA y luego cargá el .crt que te devuelva.`);
       } else {
-        showToastMsg('error', res.error || 'No se pudo completar la activación automática.');
+        showToastMsg('error', res?.error || 'No se pudo generar el CSR.');
       }
     } catch (e) {
-      showToastMsg('error', 'Error de comunicación con el robot: ' + e.message);
+      showToastMsg('error', 'Error generando CSR: ' + e.message);
     } finally {
-      setIsRunningRobot(false);
-      setRobotProgressText('');
+      setIsGeneratingCsr(false);
     }
   };
 
-  // Eliminar Facturación Electrónica
+  // Helper para leer archivos .crt / .key desde disco
+  const handleReadPemFile = (e, setter) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setter(String(reader.result || ''));
+    };
+    reader.readAsText(file);
+  };
+
+  // Paso 2: Subir y validar certificado .crt (y .key opcional si no se generó CSR acá)
+  const handleUploadCertificate = async () => {
+    const cleanNum = cuit.replace(/[^0-9]/g, '');
+    if (cleanNum.length !== 11) {
+      showToastMsg('error', 'Ingresá tu CUIT de 11 dígitos antes de guardar el certificado.');
+      return;
+    }
+    if (!certPemInput.trim()) {
+      showToastMsg('error', 'Seleccioná o pegá el contenido del archivo .crt descargado desde ARCA.');
+      return;
+    }
+
+    setIsUploadingCert(true);
+    try {
+      const res = await uploadAfipCertificate({
+        certPem: certPemInput.trim(),
+        keyPem: keyPemInput.trim() || undefined,
+        cuit: cleanNum,
+        puntoVenta: Math.max(1, parseInt(puntoVenta, 10) || 1),
+        environment
+      });
+
+      if (res?.success && res.data) {
+        const d = res.data;
+        setStatus('active');
+        setHasCertificate(true);
+        setHasPrivateKey(true);
+        if (d.certificateExpiration) setCertificateExpiration(d.certificateExpiration);
+        setCertPemInput('');
+        setKeyPemInput('');
+
+        if (d.config) {
+          await updateBusinessConfig(d.config);
+        } else {
+          await updateBusinessConfig({
+            business: { ...(businessConfig?.business || {}), cuit: cuit.trim(), iibb: iibb.trim(), legalName: companyName },
+            afip: {
+              ...(businessConfig?.afip || {}),
+              status: 'active',
+              environment,
+              cuit: cleanNum,
+              puntoVenta: Math.max(1, parseInt(puntoVenta, 10) || 1),
+              certificateExpiration: d.certificateExpiration || '',
+              hasCertificate: true,
+              hasPrivateKey: true
+            }
+          });
+        }
+        showToastMsg('success', d.message || '✅ Certificado ARCA validado y guardado correctamente.');
+      } else {
+        showToastMsg('error', res?.error || 'No se pudo validar el certificado.');
+      }
+    } catch (e) {
+      showToastMsg('error', 'Error guardando certificado: ' + e.message);
+    } finally {
+      setIsUploadingCert(false);
+    }
+  };
+
+  // Paso 3: Prueba REAL de conexión WSAA + WSFEv1 contra ARCA
+  const handleTestRealConnection = async () => {
+    setIsTestingConnection(true);
+    setTestResult(null);
+    try {
+      const res = await testAfipConnection({
+        cuit: cuit.replace(/[^0-9]/g, ''),
+        puntoVenta: Math.max(1, parseInt(puntoVenta, 10) || 1),
+        environment,
+        cbteTipo: ivaCondition === 'Monotributo' ? 11 : 6
+      });
+      if (res?.success && res.data?.ready) {
+        setTestResult({ ok: true, data: res.data });
+        showToastMsg('success', res.data.message || '✅ Conexión REAL con ARCA verificada.');
+      } else {
+        const errMsg = res?.data?.message || res?.error || 'La prueba de conexión con ARCA no fue exitosa.';
+        setTestResult({ ok: false, message: errMsg, data: res?.data });
+        showToastMsg('error', errMsg);
+      }
+    } catch (e) {
+      setTestResult({ ok: false, message: e.message });
+      showToastMsg('error', 'Error probando conexión ARCA: ' + e.message);
+    } finally {
+      setIsTestingConnection(false);
+    }
+  };
+
+  // Desactivar Facturación Electrónica
   const handleDeactivate = async () => {
     if (!window.confirm('¿Seguro que deseás desactivar la Facturación Electrónica oficial de ARCA?')) {
       return;
     }
 
     try {
-      await deactivateAfip();
+      await deactivateAfip({ clearCertificates: false });
       setStatus('inactive');
-      setClaveFiscalPassword('');
 
       updateBusinessConfig({
         afip: {
           ...(businessConfig?.afip || {}),
-          status: 'inactive',
-          claveFiscalPassword: ''
+          status: 'inactive'
         }
       });
 
@@ -438,145 +520,192 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
         </div>
 
         {/* ============================================================== */}
-        {/* COLUMNA 2: FACTURACIÓN ELECTRÓNICA & ROBOT ARCA                */}
+        {/* COLUMNA 2: FACTURACIÓN ELECTRÓNICA ARCA (WSAA + WSFEv1 DIRECTO) */}
         {/* ============================================================== */}
-        <div className={`lg:col-span-6 p-5 sm:p-6 rounded-2xl border flex flex-col justify-between space-y-5 ${
+        <div className={`lg:col-span-6 p-5 sm:p-6 rounded-2xl border flex flex-col justify-between space-y-4 ${
           isLight ? 'bg-slate-50/70 border-slate-200' : 'bg-[#15151b] border-zinc-800/90'
         }`}>
-          <div>
-            <div className="flex items-center justify-between pb-3 mb-4 border-b border-zinc-800/60">
+          <div className="space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-zinc-800/60">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
                 <span className={`text-xs font-bold uppercase tracking-wider ${
                   isLight ? 'text-slate-700' : 'text-zinc-300'
                 }`}>
-                  Facturación Electrónica
+                  ARCA Directo (WSAA + WSFEv1)
                 </span>
               </div>
               <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider ${
-                status === 'active' && cuit.replace(/[^0-9]/g, '').length === 11
+                status === 'active' && hasCertificate && hasPrivateKey && cuit.replace(/[^0-9]/g, '').length === 11
                   ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                   : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
               }`}>
-                {status === 'active' && cuit.replace(/[^0-9]/g, '').length === 11 ? 'Activada' : 'No configurado'}
+                {status === 'active' && hasCertificate && hasPrivateKey && cuit.replace(/[^0-9]/g, '').length === 11
+                  ? `Activo (${environment === 'produccion' ? 'PROD' : 'HOMO'})`
+                  : 'No configurado'}
               </span>
             </div>
 
-            {/* ESTADO Y FECHA DE VENCIMIENTO */}
-            <div className="mb-4">
-              <div className={`text-2xl sm:text-3xl font-heading font-black tracking-tight ${
-                status === 'active' && cuit.replace(/[^0-9]/g, '').length === 11 ? 'text-emerald-400' : 'text-amber-400'
-              }`}>
-                {status === 'active' && cuit.replace(/[^0-9]/g, '').length === 11 ? 'Activada' : 'No configurado'}
-              </div>
-              <div className={`text-xs mt-1 font-medium ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
-                {status === 'active' && cuit.replace(/[^0-9]/g, '').length === 11 ? (
-                  certificateExpiration ? (
-                    <>El certificado vence el: <strong className={isLight ? 'text-slate-900 font-mono' : 'text-white font-mono'}>{certificateExpiration}</strong></>
-                  ) : (
-                    <span>Vinculado — sin fecha de vencimiento registrada</span>
-                  )
-                ) : (
-                  <span className="text-amber-400">Ingresá tu CUIT real y vinculá ARCA para habilitar Facturas A/B/C</span>
-                )}
-              </div>
-            </div>
-
-            {/* TEXTO EXPLICATIVO DEL ROBOT */}
-            <div className={`p-4 rounded-xl border text-xs leading-relaxed space-y-2 mb-4 ${
-              isLight 
-                ? 'bg-white border-slate-200 text-slate-600' 
-                : 'bg-zinc-950/60 border-zinc-800/80 text-zinc-300'
-            }`}>
-              <p>
-                Los procedimientos de Facturación Electrónica se hacen de forma 100% automatizada con un robot que realiza los movimientos dentro de tu cuenta de ARCA necesarios para activar la Facturación Electrónica. Una vez instalada ya podrás empezar a emitir comprobantes oficiales de ARCA.
-              </p>
-              <p className="text-amber-400 font-medium text-[11px] flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>El robot puede tardar hasta 5 minutos haciendo la instalación. Por favor espere.</span>
-              </p>
-            </div>
-
-            {/* INPUTS DE CLAVE FISCAL */}
-            <div className="space-y-3.5 text-xs sm:text-sm">
+            {/* ESTADO Y AMBIENTE */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
               <div>
-                <label className={`block mb-1.5 font-semibold ${isLight ? 'text-slate-700' : 'text-zinc-300'}`}>
-                  CUIT / CUIL clave fiscal:
-                </label>
-                <input
-                  type="text"
-                  name="fiscal_afip_cuit"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  spellCheck="false"
-                  value={claveFiscalCuit}
-                  onChange={(e) => setClaveFiscalCuit(e.target.value)}
-                  placeholder="Ingresá tu CUIT (11 dígitos)"
-                  className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono font-bold transition-colors outline-none ${
-                    isLight 
-                      ? 'bg-white border-slate-300 text-slate-900 focus:border-[#FF5500]' 
-                      : 'bg-zinc-950/80 border-zinc-700/80 text-white focus:border-[#FF5500]'
-                  }`}
-                />
-              </div>
-
-              <div>
-                <label className={`block mb-1.5 font-semibold ${isLight ? 'text-slate-700' : 'text-zinc-300'}`}>
-                  Contraseña ARCA:
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={claveFiscalPassword}
-                    onChange={(e) => setClaveFiscalPassword(e.target.value)}
-                    placeholder="Ingresá tu Clave Fiscal..."
-                    className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono font-bold transition-colors outline-none pr-10 ${
-                      isLight 
-                        ? 'bg-white border-slate-300 text-slate-900 focus:border-[#FF5500]' 
-                        : 'bg-zinc-950/80 border-zinc-700/80 text-white focus:border-[#FF5500]'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className={`absolute right-3 top-1/2 -translate-y-1/2 transition-colors ${
-                      isLight ? 'text-slate-400 hover:text-slate-700' : 'text-zinc-500 hover:text-zinc-200'
-                    }`}
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                <div className={`text-xl font-heading font-black tracking-tight ${
+                  status === 'active' && hasCertificate && hasPrivateKey ? 'text-emerald-400' : 'text-amber-400'
+                }`}>
+                  {status === 'active' && hasCertificate && hasPrivateKey ? 'Certificado Activo' : 'Falta Certificado'}
+                </div>
+                <div className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
+                  {hasCertificate && certificateExpiration
+                    ? <>Vence: <strong className="font-mono">{certificateExpiration}</strong></>
+                    : <>Clave privada: <strong>{hasPrivateKey ? 'Cargada' : 'Pendiente'}</strong> • .crt: <strong>{hasCertificate ? 'Cargado' : 'Pendiente'}</strong></>}
                 </div>
               </div>
-            </div>
-          </div>
 
-          {/* BOTONES DE ACCIÓN DE LA COLUMNA DERECHA */}
-          <div className="space-y-2.5 pt-2">
-            {isRunningRobot && (
-              <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-300 text-xs flex items-center gap-2.5 animate-pulse font-mono">
-                <RefreshCw className="w-4 h-4 animate-spin text-blue-400 shrink-0" />
-                <span>{robotProgressText}</span>
+              <div>
+                <label className={`block text-[11px] font-semibold mb-1 ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
+                  Ambiente ARCA:
+                </label>
+                <select
+                  value={environment}
+                  onChange={(e) => setEnvironment(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-xl border text-xs font-bold outline-none cursor-pointer ${
+                    environment === 'produccion'
+                      ? (isLight ? 'bg-emerald-50 border-emerald-400 text-emerald-900' : 'bg-emerald-950/50 border-emerald-500/50 text-emerald-200')
+                      : (isLight ? 'bg-amber-50 border-amber-400 text-amber-900' : 'bg-amber-950/40 border-amber-500/50 text-amber-200')
+                  }`}
+                >
+                  <option value="homologacion">Homologación (Pruebas sin valor fiscal)</option>
+                  <option value="produccion">Producción (Facturación Oficial)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* PASO 1: GENERAR CSR */}
+            <div className={`p-3.5 rounded-xl border space-y-2 ${
+              isLight ? 'bg-white border-slate-200' : 'bg-zinc-950/60 border-zinc-800'
+            }`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-[#FF5500]" />
+                  <span>Paso 1: Generar Pedido de Certificado (.csr)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleGenerateCsr}
+                  disabled={isGeneratingCsr}
+                  className="px-3 py-1.5 rounded-lg bg-[#FF5500] hover:bg-[#FF6600] text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isGeneratingCsr ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                  <span>{isGeneratingCsr ? 'Generando...' : 'Generar y Descargar .csr'}</span>
+                </button>
+              </div>
+              <p className={`text-[11px] leading-snug ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
+                Genera tu clave privada RSA 2048 cifrada en PostgreSQL y descarga el archivo <code className="font-mono">.csr</code> para subir en ARCA → <em>Administración de Certificados Digitales</em>.
+              </p>
+              {generatedCsrPem && (
+                <div className="text-[10px] text-emerald-400 font-semibold">
+                  ✅ CSR generado y descargado. Ahora subilo en ARCA para bajar tu archivo .crt.
+                </div>
+              )}
+            </div>
+
+            {/* PASO 2: SUBIR .CRT (Y .KEY OPCIONAL) */}
+            <div className={`p-3.5 rounded-xl border space-y-2.5 ${
+              isLight ? 'bg-white border-slate-200' : 'bg-zinc-950/60 border-zinc-800'
+            }`}>
+              <span className="text-xs font-bold flex items-center gap-1.5">
+                <Upload className="w-3.5 h-3.5 text-sky-400" />
+                <span>Paso 2: Cargar Certificado emitido por ARCA (.crt)</span>
+              </span>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className={`px-3 py-2 rounded-lg border border-dashed text-[11px] font-semibold text-center cursor-pointer transition-colors ${
+                  certPemInput
+                    ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-300'
+                    : (isLight ? 'border-slate-300 hover:bg-slate-50 text-slate-700' : 'border-zinc-700 hover:bg-zinc-900 text-zinc-300')
+                }`}>
+                  <span>{certPemInput ? '✅ .crt cargado (clic para cambiar)' : 'Seleccionar archivo .crt'}</span>
+                  <input type="file" accept=".crt,.pem,.cer,.txt" onChange={(e) => handleReadPemFile(e, setCertPemInput)} className="hidden" />
+                </label>
+
+                <label className={`px-3 py-2 rounded-lg border border-dashed text-[11px] font-semibold text-center cursor-pointer transition-colors ${
+                  keyPemInput
+                    ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-300'
+                    : (isLight ? 'border-slate-300 hover:bg-slate-50 text-slate-500' : 'border-zinc-700 hover:bg-zinc-900 text-zinc-400')
+                }`}>
+                  <span>{keyPemInput ? '✅ .key cargada' : (hasPrivateKey ? 'Clave .key ya guardada (opcional)' : 'Seleccionar archivo .key')}</span>
+                  <input type="file" accept=".key,.pem,.txt" onChange={(e) => handleReadPemFile(e, setKeyPemInput)} className="hidden" />
+                </label>
+              </div>
+
+              <textarea
+                rows={2}
+                value={certPemInput}
+                onChange={(e) => setCertPemInput(e.target.value)}
+                placeholder="...o pegá aquí el contenido de -----BEGIN CERTIFICATE-----"
+                className={`w-full px-3 py-1.5 rounded-lg border text-[11px] font-mono outline-none ${
+                  isLight ? 'bg-slate-50 border-slate-300 text-slate-800' : 'bg-zinc-900 border-zinc-700 text-zinc-200'
+                }`}
+              />
+
+              <button
+                type="button"
+                onClick={handleUploadCertificate}
+                disabled={isUploadingCert || !certPemInput.trim()}
+                className="w-full py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+              >
+                {isUploadingCert ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                <span>{isUploadingCert ? 'Validando certificado...' : 'Validar y Guardar Certificado en PostgreSQL'}</span>
+              </button>
+            </div>
+
+            {/* RESULTADO DE TEST REAL */}
+            {testResult && (
+              <div className={`p-3 rounded-xl border text-[11px] space-y-1 ${
+                testResult.ok
+                  ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-200'
+                  : 'bg-rose-950/50 border-rose-500/40 text-rose-200'
+              }`}>
+                <div className="font-bold">{testResult.ok ? '✅ ARCA Respondió Correctamente' : '❌ Error en Conexión ARCA'}</div>
+                <div>{testResult.data?.message || testResult.message}</div>
+                {testResult.data?.serverStatus && (
+                  <div className="font-mono text-[10px] opacity-85">
+                    App: {testResult.data.serverStatus.appServer} • DB: {testResult.data.serverStatus.dbServer} • Auth: {testResult.data.serverStatus.authServer}
+                  </div>
+                )}
+                {Array.isArray(testResult.data?.puntosVenta) && testResult.data.puntosVenta.length > 0 && (
+                  <div className="font-mono text-[10px] opacity-90">
+                    PVs habilitados: {testResult.data.puntosVenta.map(p => `#${p.nro} (${p.emisionTipo})`).join(', ')}
+                  </div>
+                )}
+                {testResult.data?.ultimoComprobante && !testResult.data.ultimoComprobante.error && (
+                  <div className="font-mono text-[10px] opacity-90">
+                    Último comprobante autorizado en PV {testResult.data.ultimoComprobante.puntoVenta}: N° {testResult.data.ultimoComprobante.ultimoNro}
+                  </div>
+                )}
               </div>
             )}
+          </div>
 
+          {/* PASO 3: PROBAR CONEXIÓN REAL Y DESACTIVAR */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
             <button
               type="button"
-              onClick={handleDeactivate}
-              disabled={isRunningRobot}
-              className="w-full py-3 px-4 rounded-xl font-bold text-xs bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition-colors cursor-pointer border border-rose-500/30 flex items-center justify-center gap-2 shadow-sm"
+              onClick={handleTestRealConnection}
+              disabled={isTestingConnection}
+              className="py-2.5 px-3 rounded-xl font-bold text-xs bg-emerald-600 hover:bg-emerald-500 text-white transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-md disabled:opacity-50"
             >
-              <Trash2 className="w-4 h-4" />
-              <span>Eliminar Facturación Electrónica</span>
+              {isTestingConnection ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Wifi className="w-4 h-4" />}
+              <span>{isTestingConnection ? 'Probando WSAA/WSFE...' : 'Probar Conexión ARCA'}</span>
             </button>
 
             <button
               type="button"
-              onClick={handleRunRobot}
-              disabled={isRunningRobot}
-              className="w-full py-3 px-4 rounded-xl font-bold text-xs bg-blue-600 hover:bg-blue-500 text-white transition-all cursor-pointer border border-blue-500/40 flex items-center justify-center gap-2 shadow-lg shadow-blue-600/20 hover:shadow-blue-600/35 disabled:opacity-50"
+              onClick={handleDeactivate}
+              className="py-2.5 px-3 rounded-xl font-bold text-xs bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition-colors cursor-pointer border border-rose-500/30 flex items-center justify-center gap-1.5"
             >
-              <Cpu className="w-4 h-4" />
-              <span>Renovar certificados de ARCA</span>
+              <Trash2 className="w-4 h-4" />
+              <span>Desactivar ARCA</span>
             </button>
           </div>
         </div>

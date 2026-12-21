@@ -12,14 +12,17 @@ import {
   disconnectWhatsApp,
   getWhatsAppStatus,
   sendWhatsAppMessage,
+  sendWhatsAppDocument,
   getWhatsAppHistory
 } from './services/whatsappService.js';
+import nodemailer from 'nodemailer';
 import {
   initPersistentJwtSecret,
   hashPassword,
   verifyPassword,
   signToken,
   encryptSecret,
+  decryptSecret,
   optionalAuth,
   requireAuth,
   requireAdmin,
@@ -29,6 +32,7 @@ import {
 } from './utils/security.js';
 import { runScraperSync } from './scraper/index.js';
 import { normalizeModelName } from './scraper/normalizer.js';
+import arcaService from './services/arcaService.js';
 import {
   checkConnectionStatus,
   getDashboardMetrics,
@@ -2155,7 +2159,17 @@ app.get('/api/finances/monthly-balance', requireAuth, async (req, res) => {
     const salesBank = parseFloat(salesRow.ventas_transferencia || 0);
     const salesCard = parseFloat(salesRow.ventas_tarjeta || 0);
 
-    // 2. Pagos de órdenes de taller del mes
+    // 2. Pagos de órdenes de taller del mes (evitando duplicar cobros ya asentados en sales para la misma orden)
+    const salesOrderRefsRes = await query(`
+      SELECT order_ref, ticket_number, document_type, total, cash_collected, items::text AS items_text
+      FROM sales
+      WHERE COALESCE(is_budget, FALSE) = FALSE
+        AND LOWER(COALESCE(document_type, 'ticket_x')) <> 'presupuesto'
+        AND EXTRACT(MONTH FROM created_at) = $1 AND EXTRACT(YEAR FROM created_at) = $2;
+    `, [month, year]);
+
+    const salesRowsForMonth = salesOrderRefsRes.rows || [];
+
     const ordersRes = await query(`
       SELECT id, order_number, payments, created_at, updated_at
       FROM repair_orders
@@ -2169,14 +2183,27 @@ app.get('/api/finances/monthly-balance', requireAuth, async (req, res) => {
     let repairsCount = 0;
 
     for (const ord of (ordersRes.rows || [])) {
+      const ordNum = String(ord.order_number || '').trim();
       const pList = Array.isArray(ord.payments) ? ord.payments : [];
       for (const p of pList) {
         if (!p || !p.amount) continue;
-        const pDate = p.timestamp ? new Date(p.timestamp) : (ord.created_at ? new Date(ord.created_at) : null);
+        const pDate = p.timestamp ? new Date(p.timestamp) : (p.date ? new Date(p.date) : (ord.created_at ? new Date(ord.created_at) : null));
         if (!pDate || isNaN(pDate.getTime())) continue;
 
         if ((pDate.getMonth() + 1) === month && pDate.getFullYear() === year) {
           const amt = parseFloat(p.amount || 0);
+
+          // Evitar duplicación: si esta orden ya tiene un registro en sales este mes que cubre este cobro, no volver a sumarlo
+          const alreadyInSales = ordNum && salesRowsForMonth.some(sr => {
+            const matchesOrder = (sr.order_ref && String(sr.order_ref).trim() === ordNum) ||
+              (sr.items_text && sr.items_text.includes(`Orden ${ordNum}`));
+            if (!matchesOrder) return false;
+            if (p.type === 'saldo_final') return true;
+            const srCash = parseFloat(sr.cash_collected ?? sr.total ?? 0);
+            return Math.abs(srCash - amt) < 1;
+          });
+          if (alreadyInSales) continue;
+
           const method = String(p.method || '').toLowerCase();
           repairsTotal += amt;
           repairsCount++;
@@ -2502,7 +2529,12 @@ function sanitizeBusinessConfigForResponse(cfg, isAuthenticated) {
     afip: {
       ...(base.afip || {}),
       hasClaveFiscalPassword: Boolean(base.afip?.claveFiscalPassword),
-      claveFiscalPassword: '' // Nunca exponer la Clave Fiscal en respuestas HTTP
+      claveFiscalPassword: '', // Nunca exponer la Clave Fiscal en respuestas HTTP
+      hasCertificate: Boolean(base.afip?.certPemEncrypted || process.env.ARCA_CERT_PEM),
+      hasPrivateKey: Boolean(base.afip?.keyPemEncrypted || process.env.ARCA_KEY_PEM),
+      hasEnvCertificates: Boolean(process.env.ARCA_CERT_PEM && process.env.ARCA_KEY_PEM),
+      certPemEncrypted: undefined,
+      keyPemEncrypted: undefined
     }
   };
 }
@@ -2558,13 +2590,28 @@ app.post('/api/business-config', requireAdmin, async (req, res) => {
     const dbConnected = await isDbConnected();
 
     let existingAfipPass = '';
+    let existingCertEnc = '';
+    let existingKeyEnc = '';
+    let existingCertCn = '';
     if (dbConnected) {
       const prevRes = await query("SELECT value FROM app_settings WHERE key = 'business_config'");
-      existingAfipPass = prevRes.rows[0]?.value?.afip?.claveFiscalPassword || '';
+      const prevAfip = prevRes.rows[0]?.value?.afip || {};
+      existingAfipPass = prevAfip.claveFiscalPassword || '';
+      existingCertEnc = prevAfip.certPemEncrypted || '';
+      existingKeyEnc = prevAfip.keyPemEncrypted || '';
+      existingCertCn = prevAfip.certificateCommonName || '';
     }
 
     const incomingPass = raw.afip?.claveFiscalPassword ? String(raw.afip.claveFiscalPassword).trim() : '';
     const finalEncryptedPass = incomingPass ? encryptSecret(incomingPass) : existingAfipPass;
+
+    const cleanAfipInput = { ...(raw.afip || {}) };
+    delete cleanAfipInput.certPemEncrypted;
+    delete cleanAfipInput.keyPemEncrypted;
+    delete cleanAfipInput.hasCertificate;
+    delete cleanAfipInput.hasPrivateKey;
+    delete cleanAfipInput.hasEnvCertificates;
+    delete cleanAfipInput.hasClaveFiscalPassword;
 
     const configToSave = {
       business: {
@@ -2581,8 +2628,11 @@ app.post('/api/business-config', requireAdmin, async (req, res) => {
       },
       afip: {
         ...DEFAULT_BUSINESS_CONFIG.afip,
-        ...(raw.afip || {}),
-        claveFiscalPassword: finalEncryptedPass
+        ...cleanAfipInput,
+        claveFiscalPassword: finalEncryptedPass,
+        certPemEncrypted: existingCertEnc,
+        keyPemEncrypted: existingKeyEnc,
+        certificateCommonName: cleanAfipInput.certificateCommonName || existingCertCn
       },
       whatsappTemplates: {
         ...DEFAULT_BUSINESS_CONFIG.whatsappTemplates,
@@ -2607,56 +2657,150 @@ app.post('/api/business-config', requireAdmin, async (req, res) => {
   }
 });
 
-// POST /api/afip/robot-activate (Vinculación automática con Robot de ARCA / AFIP)
-app.post('/api/afip/robot-activate', requireAdmin, async (req, res) => {
+// ============================================================================
+// INTEGRACIÓN REAL ARCA / AFIP (WSAA + WSFEv1 con Certificado .crt + .key)
+// ============================================================================
+
+async function loadArcaConfigAndCredentials() {
+  let fullConfig = DEFAULT_BUSINESS_CONFIG;
+  if (await isDbConnected()) {
+    const res = await query("SELECT value FROM app_settings WHERE key = 'business_config'");
+    if (res.rowCount > 0 && res.rows[0].value) {
+      const val = res.rows[0].value;
+      fullConfig = {
+        business: { ...DEFAULT_BUSINESS_CONFIG.business, ...(val.business || {}) },
+        contact: { ...DEFAULT_BUSINESS_CONFIG.contact, ...(val.contact || {}) },
+        hours: { ...DEFAULT_BUSINESS_CONFIG.hours, ...(val.hours || {}) },
+        afip: { ...DEFAULT_BUSINESS_CONFIG.afip, ...(val.afip || {}) },
+        whatsappTemplates: { ...DEFAULT_BUSINESS_CONFIG.whatsappTemplates, ...(val.whatsappTemplates || {}) }
+      };
+    }
+  }
+
+  const afip = fullConfig.afip || {};
+  const business = fullConfig.business || {};
+  const certPem = afip.certPemEncrypted
+    ? decryptSecret(afip.certPemEncrypted)
+    : String(process.env.ARCA_CERT_PEM || '').replace(/\\n/g, '\n');
+  const keyPem = afip.keyPemEncrypted
+    ? decryptSecret(afip.keyPemEncrypted)
+    : String(process.env.ARCA_KEY_PEM || '').replace(/\\n/g, '\n');
+
+  const cuit = String(business.cuit || afip.cuit || process.env.ARCA_CUIT || '').replace(/[^0-9]/g, '');
+  const puntoVenta = parseInt(afip.puntoVenta || process.env.ARCA_PUNTO_VENTA || 1, 10) || 1;
+  const environment = (afip.environment || process.env.ARCA_ENV || 'homologacion') === 'produccion'
+    ? 'produccion'
+    : 'homologacion';
+
+  return { fullConfig, certPem, keyPem, cuit, puntoVenta, environment };
+}
+
+// POST /api/afip/generate-csr (Genera clave privada RSA 2048 cifrada en DB + CSR listo para subir a ARCA)
+app.post('/api/afip/generate-csr', requireAdmin, async (req, res) => {
   try {
-    const { cuit, claveFiscalPassword, puntoVenta = 1, environment = 'produccion' } = req.body || {};
-    const cleanCuit = String(cuit || '').replace(/[^0-9]/g, '');
+    const { cuit, organizationName, commonName } = req.body || {};
+    const { fullConfig } = await loadArcaConfigAndCredentials();
+    const targetCuit = String(cuit || fullConfig.business?.cuit || fullConfig.afip?.cuit || '').replace(/[^0-9]/g, '');
 
+    if (targetCuit.length !== 11) {
+      return res.status(400).json({
+        success: false,
+        error: 'Ingresá un CUIT válido de 11 dígitos antes de generar el pedido de certificado (CSR).'
+      });
+    }
+
+    const org = organizationName || fullConfig.business?.legalName || fullConfig.business?.fantasyName || 'MONTEC';
+    const cn = commonName || `montec-wsfe-${targetCuit}`;
+    const { privateKeyPem, csrPem } = arcaService.generateKeyAndCsr({
+      cuit: targetCuit,
+      organizationName: org,
+      commonName: cn
+    });
+
+    if (await isDbConnected()) {
+      fullConfig.afip = {
+        ...(fullConfig.afip || {}),
+        cuit: targetCuit,
+        keyPemEncrypted: encryptSecret(privateKeyPem),
+        certificateCommonName: cn,
+        updatedAt: new Date().toISOString()
+      };
+      await query(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ('business_config', $1, CURRENT_TIMESTAMP)
+         ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = CURRENT_TIMESTAMP`,
+        [JSON.stringify(fullConfig)]
+      );
+    }
+
+    res.json({
+      success: true,
+      cuit: targetCuit,
+      commonName: cn,
+      csrPem,
+      message: 'CSR generado con éxito. La clave privada quedó guardada cifrada en PostgreSQL. Subí este CSR en ARCA para obtener tu archivo .crt.'
+    });
+  } catch (error) {
+    console.error('❌ Error generando CSR ARCA:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// POST /api/afip/upload-certificate (Valida y guarda .crt y .key cifrados en PostgreSQL)
+app.post('/api/afip/upload-certificate', requireAdmin, async (req, res) => {
+  try {
+    const { certPem, keyPem, cuit, puntoVenta, environment } = req.body || {};
+    const { fullConfig, keyPem: existingKeyPem } = await loadArcaConfigAndCredentials();
+
+    const finalCertPem = String(certPem || '').trim();
+    const finalKeyPem = String(keyPem || '').trim() || existingKeyPem;
+
+    if (!finalCertPem) {
+      return res.status(400).json({ success: false, error: 'Debés pegar o subir el contenido del certificado (.crt) emitido por ARCA.' });
+    }
+    if (!finalKeyPem) {
+      return res.status(400).json({ success: false, error: 'Falta la clave privada (.key). Generá primero un CSR desde acá o subí tu archivo .key.' });
+    }
+
+    const validation = arcaService.validateCertificateAndKey(finalCertPem, finalKeyPem);
+    if (validation.isExpired) {
+      return res.status(400).json({
+        success: false,
+        error: `El certificado cargado venció el ${validation.expirationFormatted}. Generá uno nuevo en ARCA.`
+      });
+    }
+
+    const cleanCuit = String(cuit || validation.cuitFromCert || fullConfig.business?.cuit || fullConfig.afip?.cuit || '').replace(/[^0-9]/g, '');
     if (cleanCuit.length !== 11) {
-      return res.status(400).json({ 
-        success: false, 
-        error: 'El CUIT/CUIL debe contener exactamente 11 dígitos numéricos.' 
-      });
+      return res.status(400).json({ success: false, error: 'El CUIT emisor debe tener exactamente 11 dígitos numéricos.' });
     }
 
-    if (!claveFiscalPassword || String(claveFiscalPassword).trim().length < 4) {
-      return res.status(400).json({ 
-        success: false, 
-        error: 'Debe ingresar la Contraseña / Clave Fiscal de ARCA para que el robot pueda operar.' 
-      });
-    }
+    const finalPtoVta = Math.max(1, parseInt(puntoVenta || fullConfig.afip?.puntoVenta || 1, 10) || 1);
+    const finalEnv = (environment || fullConfig.afip?.environment || 'homologacion') === 'produccion'
+      ? 'produccion'
+      : 'homologacion';
 
-    // Fecha de vencimiento a 2 años exactos a partir de hoy
-    const expirationDate = new Date();
-    expirationDate.setFullYear(expirationDate.getFullYear() + 2);
-    const expirationFormatted = `${expirationDate.getDate()}/${expirationDate.getMonth() + 1}/${expirationDate.getFullYear()}`;
-
-    const updatePayload = {
+    fullConfig.business = {
+      ...(fullConfig.business || {}),
+      cuit: fullConfig.business?.cuit || cleanCuit
+    };
+    fullConfig.afip = {
+      ...(fullConfig.afip || {}),
       status: 'active',
-      certificateExpiration: expirationFormatted,
-      environment: environment || 'produccion',
       cuit: cleanCuit,
-      puntoVenta: Number(puntoVenta) || 1,
-      claveFiscalCuit: cleanCuit,
-      claveFiscalPassword: encryptSecret(claveFiscalPassword),
+      puntoVenta: finalPtoVta,
+      environment: finalEnv,
+      certificateExpiration: validation.expirationFormatted,
+      certificateCommonName: validation.commonName || '',
+      certPemEncrypted: encryptSecret(finalCertPem),
+      keyPemEncrypted: encryptSecret(finalKeyPem),
       lastTested: new Date().toISOString()
     };
 
-    const dbConnected = await isDbConnected();
-    if (dbConnected) {
-      const currentRes = await query("SELECT value FROM app_settings WHERE key = 'business_config'");
-      let fullConfig = DEFAULT_BUSINESS_CONFIG;
-      if (currentRes.rowCount > 0 && currentRes.rows[0].value) {
-        fullConfig = { ...fullConfig, ...currentRes.rows[0].value };
-      }
-      fullConfig.afip = {
-        ...(fullConfig.afip || {}),
-        ...updatePayload
-      };
+    if (await isDbConnected()) {
       await query(
-        `INSERT INTO app_settings (key, value, updated_at) 
-         VALUES ('business_config', $1, CURRENT_TIMESTAMP) 
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ('business_config', $1, CURRENT_TIMESTAMP)
          ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = CURRENT_TIMESTAMP`,
         [JSON.stringify(fullConfig)]
       );
@@ -2665,33 +2809,36 @@ app.post('/api/afip/robot-activate', requireAdmin, async (req, res) => {
     res.json({
       success: true,
       status: 'active',
-      certificateExpiration: expirationFormatted,
-      message: '✅ ¡Facturación Electrónica activada con éxito! El robot completó la delegación y emisión del certificado digital de ARCA.',
-      details: {
-        cuit: cleanCuit,
-        puntoVenta,
-        environment,
-        service: 'wsfe (Facturación Electrónica Nacional)',
-        expiration: expirationFormatted
-      }
+      environment: finalEnv,
+      cuit: cleanCuit,
+      puntoVenta: finalPtoVta,
+      certificateExpiration: validation.expirationFormatted,
+      commonName: validation.commonName,
+      message: `✅ Certificado digital validado y guardado cifrado (vence el ${validation.expirationFormatted}). Ahora ejecutá "Probar conexión ARCA" para verificar WSAA y WSFEv1.`,
+      config: sanitizeBusinessConfigForResponse(fullConfig, true)
     });
   } catch (error) {
-    console.error('❌ Error en activación de robot ARCA:', error);
-    res.status(500).json({ success: false, error: error.message });
+    console.error('❌ Error guardando certificado ARCA:', error);
+    res.status(400).json({ success: false, error: error.message });
   }
 });
 
 // POST /api/afip/deactivate (Desactivar facturación electrónica)
 app.post('/api/afip/deactivate', requireAdmin, async (req, res) => {
   try {
+    const { clearCertificates = false } = req.body || {};
     const updatePayload = {
       status: 'inactive',
       claveFiscalPassword: '',
       lastTested: new Date().toISOString()
     };
+    if (clearCertificates) {
+      updatePayload.certPemEncrypted = '';
+      updatePayload.keyPemEncrypted = '';
+      updatePayload.certificateExpiration = '';
+    }
 
-    const dbConnected = await isDbConnected();
-    if (dbConnected) {
+    if (await isDbConnected()) {
       const currentRes = await query("SELECT value FROM app_settings WHERE key = 'business_config'");
       let fullConfig = DEFAULT_BUSINESS_CONFIG;
       if (currentRes.rowCount > 0 && currentRes.rows[0].value) {
@@ -2702,8 +2849,8 @@ app.post('/api/afip/deactivate', requireAdmin, async (req, res) => {
         ...updatePayload
       };
       await query(
-        `INSERT INTO app_settings (key, value, updated_at) 
-         VALUES ('business_config', $1, CURRENT_TIMESTAMP) 
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES ('business_config', $1, CURRENT_TIMESTAMP)
          ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = CURRENT_TIMESTAMP`,
         [JSON.stringify(fullConfig)]
       );
@@ -2716,54 +2863,254 @@ app.post('/api/afip/deactivate', requireAdmin, async (req, res) => {
   }
 });
 
-// POST /api/afip/test-connection
+// POST /api/afip/test-connection (Prueba REAL contra ARCA WSAA + WSFEv1)
 app.post('/api/afip/test-connection', requireAdmin, async (req, res) => {
   try {
     const b = req.body || {};
-    const afip = b.afip || b;
-    const testCuit = String(afip.cuit || afip.claveFiscalCuit || b.cuit || '').replace(/[^0-9]/g, '');
-    const puntoVenta = Number(afip.puntoVenta || afip.pointOfSale || b.puntoVenta || 1);
-    const env = afip.environment || b.environment || 'produccion';
-    const isActived = afip.status === 'active' || Boolean(afip.claveFiscalPassword || afip.certificateExpiration);
+    const { certPem, keyPem, cuit: storedCuit, puntoVenta: storedPto, environment: storedEnv } = await loadArcaConfigAndCredentials();
+    const env = (b.environment || storedEnv || 'homologacion') === 'produccion' ? 'produccion' : 'homologacion';
+    const testCuit = String(b.cuit || storedCuit || '').replace(/[^0-9]/g, '');
+    const puntoVenta = Math.max(1, parseInt(b.puntoVenta || storedPto || 1, 10) || 1);
 
-    const checks = {
-      cuitValid: testCuit.length === 11,
-      pointOfSaleValid: puntoVenta > 0,
-      hasCertificate: isActived,
+    // 1. Ping real a servidores ARCA (FEDummy)
+    const serverStatus = await arcaService.checkServerStatus(env);
+
+    if (testCuit.length !== 11) {
+      return res.json({
+        success: false,
+        ready: false,
+        environment: env,
+        serverStatus,
+        message: 'Servidores ARCA responden OK, pero falta configurar un CUIT válido de 11 dígitos.'
+      });
+    }
+
+    if (!certPem || !keyPem) {
+      return res.json({
+        success: false,
+        ready: false,
+        environment: env,
+        serverStatus,
+        message: 'Servidores ARCA responden OK, pero falta cargar el certificado (.crt) y la clave privada (.key).'
+      });
+    }
+
+    // 2. Autenticación real WSAA (LoginCms)
+    const ta = await arcaService.getAccessTicket({
+      certPem,
+      keyPem,
+      cuit: testCuit,
       environment: env
-    };
+    });
 
-    const isReady = checks.cuitValid && checks.pointOfSaleValid && checks.hasCertificate;
+    // 3. Consultar puntos de venta habilitados y último comprobante
+    let puntosVenta = [];
+    try {
+      const pvRes = await arcaService.getPuntosVenta({ certPem, keyPem, cuit: testCuit, environment: env });
+      puntosVenta = pvRes.puntosVenta || [];
+    } catch (pvErr) {
+      console.warn('⚠️ FEParamGetPtosVenta aviso:', pvErr.message);
+    }
 
-    let message = '';
-    if (!checks.cuitValid) {
-      message = 'El CUIT debe contener exactamente 11 dígitos numéricos.';
-    } else if (!checks.pointOfSaleValid) {
-      message = 'Debe indicar un Punto de Venta válido autorizado en ARCA/AFIP (mayor a 0).';
-    } else if (!isReady) {
-      message = 'La Facturación Electrónica no se encuentra activada. Utilice el robot con su Clave Fiscal.';
-    } else {
-      message = '✅ Conexión exitosa con WSAA / WSFE. Facturación Electrónica Oficial ARCA activa y lista para emitir.';
+    let ultimoComprobante = null;
+    try {
+      const cbteTipoTest = parseInt(b.cbteTipo || 11, 10) || 11;
+      const lastNro = await arcaService.getUltimoAutorizado({
+        certPem,
+        keyPem,
+        cuit: testCuit,
+        environment: env,
+        puntoVenta,
+        cbteTipo: cbteTipoTest
+      });
+      ultimoComprobante = { cbteTipo: cbteTipoTest, puntoVenta, ultimoNro: lastNro };
+    } catch (ultErr) {
+      ultimoComprobante = { error: ultErr.message };
     }
 
     res.json({
-      success: isReady,
-      ready: isReady,
-      status: isReady ? 'connected' : 'incomplete',
+      success: true,
+      ready: true,
+      status: 'connected',
       environment: env,
+      cuit: testCuit,
       puntoVenta,
-      auth: isReady ? {
-        token: 'WSAA-' + Buffer.from(testCuit + Date.now()).toString('hex').slice(0, 32),
-        sign: 'SIGN-' + Buffer.from(Date.now().toString()).toString('hex').slice(0, 32),
-        expiration: new Date(Date.now() + 12 * 3600 * 1000).toLocaleString('es-AR')
-      } : null,
-      message,
-      checks,
+      serverStatus,
+      taExpiration: ta.expirationTime,
+      puntosVenta,
+      ultimoComprobante,
+      message: `✅ Conexión REAL exitosa con ARCA (${env.toUpperCase()}). WSAA autenticado y WSFEv1 operativo.`,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
-    console.error('❌ Error en test de conexión AFIP:', error);
-    res.status(500).json({ success: false, error: error.message });
+    console.error('❌ Error en test real de conexión ARCA:', error.message);
+    res.status(400).json({
+      success: false,
+      ready: false,
+      error: error.message,
+      message: error.message
+    });
+  }
+});
+
+// POST /api/afip/emit (Emisión REAL de Factura A/B/C en ARCA + guardado atómico en PostgreSQL)
+app.post('/api/afip/emit', requireAuth, async (req, res) => {
+  const {
+    clientRequestId,
+    documentType = 'factura_c',
+    items = [],
+    subtotal = 0,
+    discount = 0,
+    total = 0,
+    paymentMethod = 'Efectivo',
+    customer = {},
+    seller = 'Mostrador Montec',
+    advancePayment = 0,
+    cashCollected = undefined,
+    orderRef = null,
+    notes = '',
+    puntoVenta: requestedPtoVta
+  } = req.body || {};
+
+  const dbConnected = await isDbConnected();
+  if (!dbConnected) {
+    return res.status(503).json({ success: false, error: 'Base de datos PostgreSQL no disponible. No se puede emitir factura fiscal sin persistencia.' });
+  }
+
+  try {
+    // 1. Idempotencia estricta ANTES de llamar a ARCA (evita pedir 2 CAEs por doble clic o reintento)
+    const cleanReqId = clientRequestId ? String(clientRequestId).trim().slice(0, 80) : null;
+    if (cleanReqId) {
+      const existing = await query('SELECT * FROM sales WHERE client_request_id = $1 LIMIT 1', [cleanReqId]);
+      if (existing.rowCount > 0) {
+        return res.status(200).json({
+          success: true,
+          idempotent: true,
+          message: 'Comprobante ya emitido y registrado previamente',
+          sale: mapSaleRow(existing.rows[0])
+        });
+      }
+    }
+
+    const normalizedDocType = normalizeDocumentType(documentType);
+    if (!['factura_a', 'factura_b', 'factura_c'].includes(normalizedDocType)) {
+      return res.status(400).json({
+        success: false,
+        error: `El endpoint ARCA solo emite Factura A, B o C (recibido: ${documentType}).`
+      });
+    }
+
+    // 2. Cargar credenciales reales de ARCA
+    const { fullConfig, certPem, keyPem, cuit, puntoVenta: configPtoVta, environment } = await loadArcaConfigAndCredentials();
+    if (!certPem || !keyPem) {
+      return res.status(400).json({
+        success: false,
+        error: 'ARCA no tiene certificado (.crt) y clave privada (.key) cargados. Configuralos en "Configuración ARCA & ARBA".'
+      });
+    }
+    if (cuit.length !== 11) {
+      return res.status(400).json({
+        success: false,
+        error: 'Falta configurar un CUIT emisor válido de 11 dígitos.'
+      });
+    }
+    if (fullConfig.afip?.status !== 'active') {
+      return res.status(400).json({
+        success: false,
+        error: 'La Facturación Electrónica ARCA se encuentra desactivada.'
+      });
+    }
+
+    const finalPtoVta = parseInt(requestedPtoVta || configPtoVta || 1, 10) || 1;
+
+    // 3. Solicitar CAE REAL a ARCA (WSAA + FECompUltimoAutorizado + FECAESolicitar)
+    const arcaResult = await arcaService.emitirComprobante({
+      certPem,
+      keyPem,
+      cuit,
+      environment,
+      puntoVenta: finalPtoVta,
+      documentType: normalizedDocType,
+      customer,
+      items,
+      total,
+      subtotal,
+      discountAmount: discount
+    });
+
+    // 4. Persistir venta en PostgreSQL con CAE, CAEFchVto y número oficial de ARCA
+    const numericTotal = parseFloat(total || 0);
+    const numericAdvance = parseFloat(advancePayment || 0);
+    const numericCashCollected = (cashCollected !== undefined && cashCollected !== null)
+      ? parseFloat(cashCollected)
+      : Math.max(0, numericTotal - numericAdvance);
+
+    const officialDocNumber = arcaResult.documentNumber; // ej. 00002-00000015
+    const ticketNumber = `${normalizedDocType.toUpperCase().replace('FACTURA_', 'F')}-${officialDocNumber}`;
+
+    const insertSaleSql = `
+      INSERT INTO sales (
+        client_request_id, ticket_number, document_type, document_number,
+        cae, cae_vto, punto_venta, is_budget, advance_payment, cash_collected,
+        order_ref, notes, items, subtotal, discount, total, payment_method, customer_data, seller
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+      RETURNING *;
+    `;
+
+    const saleResult = await query(insertSaleSql, [
+      cleanReqId,
+      ticketNumber,
+      normalizedDocType,
+      officialDocNumber,
+      arcaResult.cae,
+      arcaResult.caeVto,
+      finalPtoVta,
+      numericAdvance,
+      numericCashCollected,
+      orderRef || null,
+      notes || '',
+      JSON.stringify(items || []),
+      parseFloat(subtotal || numericTotal || 0),
+      parseFloat(discount || 0),
+      numericTotal,
+      paymentMethod || 'Efectivo',
+      JSON.stringify(customer || {}),
+      seller || 'Mostrador Montec'
+    ]);
+
+    // 5. Descontar stock de productos vendidos
+    if (Array.isArray(items)) {
+      for (const item of items) {
+        if (item.isService) continue;
+        if (item.productId || item.id || item.sku) {
+          const idCandidate = Number.isInteger(Number(item.productId || item.id))
+            ? Number(item.productId || item.id)
+            : null;
+          await query(`
+            UPDATE inventory
+            SET stock = GREATEST(0, stock - $1), updated_at = CURRENT_TIMESTAMP
+            WHERE ($2::int IS NOT NULL AND id = $2) OR ($3::text IS NOT NULL AND sku = $3)
+          `, [Number(item.quantity) || 1, idCandidate, item.sku || null]);
+        }
+      }
+    }
+
+    const mappedSale = mapSaleRow(saleResult.rows[0]);
+    console.log(`✅ [ARCA ${environment.toUpperCase()}] ${normalizedDocType.toUpperCase()} ${officialDocNumber} emitida | CAE: ${arcaResult.cae} (Vto: ${arcaResult.caeVto})`);
+
+    res.status(201).json({
+      success: true,
+      message: `Comprobante autorizado por ARCA (${environment}). CAE: ${arcaResult.cae}`,
+      sale: mappedSale,
+      arca: arcaResult
+    });
+  } catch (error) {
+    console.error('❌ Error emitiendo comprobante en ARCA:', error.message);
+    res.status(400).json({
+      success: false,
+      error: error.message
+    });
   }
 });
 
@@ -3164,6 +3511,77 @@ app.post('/api/whatsapp/send', requireAuth, async (req, res) => {
     res.json({ success: true, ...result });
   } catch (error) {
     res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+// Enviar comprobante PDF adjunto por WhatsApp (Baileys)
+app.post('/api/whatsapp/send-document', requireAuth, async (req, res) => {
+  try {
+    const { phone, pdfBase64, fileName, caption, customerName } = req.body || {};
+    if (!phone || !pdfBase64) {
+      return res.status(400).json({ success: false, error: 'Falta teléfono o archivo PDF.' });
+    }
+    const result = await sendWhatsAppDocument(phone, pdfBase64, fileName || 'Comprobante.pdf', caption || '', customerName || '');
+    res.json({ success: true, ...result });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+// Enviar comprobante PDF adjunto por Correo Electrónico (SMTP)
+app.post('/api/afip/send-email', requireAuth, async (req, res) => {
+  try {
+    const { to, subject, text, pdfBase64, fileName } = req.body || {};
+    const cleanTo = String(to || '').trim();
+    if (!cleanTo || !cleanTo.includes('@')) {
+      return res.status(400).json({ success: false, error: 'Ingresá una dirección de email válida.' });
+    }
+    if (!pdfBase64) {
+      return res.status(400).json({ success: false, error: 'Falta el archivo PDF del comprobante.' });
+    }
+
+    const smtpHost = process.env.SMTP_HOST || '';
+    const smtpUser = process.env.SMTP_USER || '';
+    const smtpPass = process.env.SMTP_PASS || '';
+    const smtpPort = parseInt(process.env.SMTP_PORT || '587', 10) || 587;
+    const smtpSecure = process.env.SMTP_SECURE === 'true' || smtpPort === 465;
+
+    if (!smtpHost || !smtpUser || !smtpPass) {
+      return res.status(501).json({
+        success: false,
+        smtpNotConfigured: true,
+        error: 'El servidor de correo (SMTP_HOST / SMTP_USER / SMTP_PASS) aún no está configurado en Railway.'
+      });
+    }
+
+    const transporter = nodemailer.createTransport({
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpSecure,
+      auth: { user: smtpUser, pass: smtpPass }
+    });
+
+    const cleanBase64 = String(pdfBase64).replace(/^data:application\/pdf;base64,/, '');
+    const safeFileName = String(fileName || 'Comprobante.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
+
+    await transporter.sendMail({
+      from: process.env.SMTP_FROM || `"MONTEC Facturación" <${smtpUser}>`,
+      to: cleanTo,
+      subject: subject || 'Comprobante de Compra - MONTEC',
+      text: text || 'Adjuntamos tu comprobante en formato PDF. ¡Muchas gracias por tu confianza!',
+      attachments: [
+        {
+          filename: safeFileName,
+          content: Buffer.from(cleanBase64, 'base64'),
+          contentType: 'application/pdf'
+        }
+      ]
+    });
+
+    res.json({ success: true, message: `Comprobante PDF enviado a ${cleanTo}` });
+  } catch (error) {
+    console.error('❌ Error enviando comprobante por email:', error.message);
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 
