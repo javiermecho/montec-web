@@ -140,6 +140,12 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
   const configuredPuntoVenta = parseInt(businessConfig?.afip?.puntoVenta || 1, 10) || 1;
   const ptoVtaStr = String(configuredPuntoVenta).padStart(5, '0');
 
+  // Regla fiscal ARCA según condición IVA del emisor:
+  // Monotributo / Exento -> SOLO Factura C | Responsable Inscripto -> Factura A y Factura B
+  const emitterIvaLower = String(businessConfig?.business?.ivaCondition || 'Monotributo').toLowerCase();
+  const isEmitterRI = emitterIvaLower.includes('inscripto');
+  const defaultFiscalDocType = isEmitterRI ? 'FACTURA_B' : 'FACTURA_C';
+
   // --- DATOS DEL CLIENTE (con soporte de precarga desde initialData) ---
   const [docType, setDocType] = useState(initialData?.client?.docType || 'DNI');
   const [docNumber, setDocNumber] = useState(initialData?.client?.docNumber || '');
@@ -159,13 +165,25 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
   const [isFiscalModalOpen, setIsFiscalModalOpen] = useState(false);
 
   // --- COMPROBANTE ---
-  // Si ARCA no está configurado, iniciar en TICKET_X para evitar emitir comprobantes fiscales sin configuración
+  // Inicializar según condición IVA del emisor (Monotributo -> FACTURA_C, RI -> FACTURA_B) o TICKET_X si ARCA no está configurado
   const [selectedDocType, setSelectedDocType] = useState(() => {
     if (initialData?.documentType) {
-      return String(initialData.documentType).toUpperCase();
+      const upper = String(initialData.documentType).toUpperCase();
+      if (!isEmitterRI && (upper === 'FACTURA_A' || upper === 'FACTURA_B')) return 'FACTURA_C';
+      if (isEmitterRI && upper === 'FACTURA_C') return 'FACTURA_B';
+      return upper;
     }
-    return isAfipConfigured ? 'FACTURA_B' : 'TICKET_X';
+    return isAfipConfigured ? defaultFiscalDocType : 'TICKET_X';
   });
+
+  // Mantener coherencia si businessConfig termina de cargar después del primer render
+  useEffect(() => {
+    if (!isEmitterRI && (selectedDocType === 'FACTURA_A' || selectedDocType === 'FACTURA_B')) {
+      setSelectedDocType('FACTURA_C');
+    } else if (isEmitterRI && selectedDocType === 'FACTURA_C') {
+      setSelectedDocType('FACTURA_B');
+    }
+  }, [isEmitterRI, selectedDocType]);
   const [docNumberCustom, setDocNumberCustom] = useState('');
   const [optionPrint, setOptionPrint] = useState(true);
   const [optionSendEmail, setOptionSendEmail] = useState(true);
@@ -308,10 +326,14 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
             if (c.taxCondition) {
               setTaxCondition(c.taxCondition);
               const upperTax = c.taxCondition.toUpperCase();
-              if (upperTax.includes('INSCRIPTO')) {
-                setSelectedDocType('FACTURA_A');
-              } else if (selectedDocType === 'PRESUPUESTO') {
-                setSelectedDocType('FACTURA_B');
+              if (isEmitterRI) {
+                if (upperTax.includes('INSCRIPTO')) {
+                  setSelectedDocType('FACTURA_A');
+                } else if (selectedDocType === 'PRESUPUESTO') {
+                  setSelectedDocType('FACTURA_B');
+                }
+              } else if (selectedDocType === 'PRESUPUESTO' && isAfipConfigured) {
+                setSelectedDocType('FACTURA_C');
               }
             }
             if (c.docType) setDocType(c.docType);
@@ -326,12 +348,14 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
             if (c.docType) setDocType(c.docType);
             if (c.taxCondition) {
               setTaxCondition(c.taxCondition);
-              if (c.taxCondition.toUpperCase().includes('INSCRIPTO')) {
+              if (isEmitterRI && c.taxCondition.toUpperCase().includes('INSCRIPTO')) {
                 setSelectedDocType('FACTURA_A');
               }
             }
-            if (c.suggestedInvoiceType && selectedDocType === 'PRESUPUESTO') {
+            if (isEmitterRI && c.suggestedInvoiceType && selectedDocType === 'PRESUPUESTO') {
               setSelectedDocType(c.suggestedInvoiceType);
+            } else if (!isEmitterRI && selectedDocType === 'PRESUPUESTO' && isAfipConfigured) {
+              setSelectedDocType('FACTURA_C');
             }
             setCustomerLookupFeedback({
               type: 'info',
@@ -358,10 +382,14 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
     if (client.name) setClientName(client.name.toUpperCase());
     if (client.taxCondition) {
       setTaxCondition(client.taxCondition);
-      if (client.taxCondition.toUpperCase().includes('INSCRIPTO')) {
-        setSelectedDocType('FACTURA_A');
-      } else if (selectedDocType === 'PRESUPUESTO') {
-        setSelectedDocType('FACTURA_B');
+      if (isEmitterRI) {
+        if (client.taxCondition.toUpperCase().includes('INSCRIPTO')) {
+          setSelectedDocType('FACTURA_A');
+        } else if (selectedDocType === 'PRESUPUESTO') {
+          setSelectedDocType('FACTURA_B');
+        }
+      } else if (selectedDocType === 'PRESUPUESTO' && isAfipConfigured) {
+        setSelectedDocType('FACTURA_C');
       }
     }
     if (client.email) setClientEmail(client.email);
@@ -687,7 +715,7 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
     setClientPhone('');
     setClientAddress('');
     setClientInternalNotes('');
-    setSelectedDocType(isAfipConfigured ? 'FACTURA_B' : 'TICKET_X');
+    setSelectedDocType(isAfipConfigured ? defaultFiscalDocType : 'TICKET_X');
     setEmittedVoucher(null);
   };
 
@@ -1018,9 +1046,14 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
                     }`}
                   >
                     <option value="PRESUPUESTO">PRESUPUESTO</option>
-                    <option value="FACTURA_B">FACTURA B</option>
-                    <option value="FACTURA_A">FACTURA A</option>
-                    <option value="FACTURA_C">FACTURA C</option>
+                    {isEmitterRI ? (
+                      <>
+                        <option value="FACTURA_B">FACTURA B</option>
+                        <option value="FACTURA_A">FACTURA A</option>
+                      </>
+                    ) : (
+                      <option value="FACTURA_C">FACTURA C</option>
+                    )}
                     <option value="REMITO">REMITO DE ENTREGA</option>
                     <option value="TICKET_X">TICKET X (NO FISCAL)</option>
                     <option value="RECIBO">RECIBO OFICIAL</option>
