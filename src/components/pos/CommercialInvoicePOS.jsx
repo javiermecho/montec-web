@@ -118,6 +118,7 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
     sales = [],
     orders = [],
     recordSale,
+    recordSaleAsync,
     updateProductStock,
     searchClients,
     lookupClientByDoc,
@@ -126,6 +127,12 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
   } = useData();
 
   const isLight = panelTheme === 'light';
+
+  // Estado real de configuración fiscal ARCA / Punto de Venta
+  const afipCuitClean = String(businessConfig?.business?.cuit || businessConfig?.afip?.cuit || '').replace(/[^0-9]/g, '');
+  const isAfipConfigured = businessConfig?.afip?.status === 'active' && afipCuitClean.length === 11;
+  const configuredPuntoVenta = parseInt(businessConfig?.afip?.puntoVenta || 1, 10) || 1;
+  const ptoVtaStr = String(configuredPuntoVenta).padStart(5, '0');
 
   // --- DATOS DEL CLIENTE (con soporte de precarga desde initialData) ---
   const [docType, setDocType] = useState(initialData?.client?.docType || 'DNI');
@@ -146,22 +153,40 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
   const [isFiscalModalOpen, setIsFiscalModalOpen] = useState(false);
 
   // --- COMPROBANTE ---
-  // Por defecto inicializar en FACTURA B (Consumidor Final) para emitir directamente sin pasos extras
-  const [selectedDocType, setSelectedDocType] = useState(initialData?.documentType || 'FACTURA_B');
+  // Si ARCA no está configurado, iniciar en TICKET_X para evitar emitir comprobantes fiscales sin configuración
+  const [selectedDocType, setSelectedDocType] = useState(() => {
+    if (initialData?.documentType) {
+      return String(initialData.documentType).toUpperCase();
+    }
+    return isAfipConfigured ? 'FACTURA_B' : 'TICKET_X';
+  });
   const [docNumberCustom, setDocNumberCustom] = useState('');
   const [optionPrint, setOptionPrint] = useState(true);
   const [optionSendEmail, setOptionSendEmail] = useState(true);
+  const [isEmitting, setIsEmitting] = useState(false);
+  const isEmittingRef = useRef(false);
 
-  // Numeración correlativa automática si no se ingresó una manual
+  // Numeración correlativa automática basada en el punto de venta configurado y el máximo número real existente
   const currentDocNumber = useMemo(() => {
     if (docNumberCustom.trim()) return docNumberCustom.trim();
-    const countType = sales.filter(s => {
-      const typeStr = (s.documentType || '').toUpperCase();
-      return typeStr === selectedDocType || typeStr.includes(selectedDocType);
-    }).length;
-    const num = (countType + 1).toString().padStart(8, '0');
-    return `0001-${num}`;
-  }, [sales, selectedDocType, docNumberCustom]);
+    const targetLower = selectedDocType.toLowerCase();
+    let maxSeq = 0;
+    sales.forEach(s => {
+      const typeStr = String(s.documentType || '').toLowerCase();
+      if (typeStr === targetLower || typeStr.includes(targetLower)) {
+        const sPto = parseInt(s.puntoVenta || configuredPuntoVenta, 10);
+        if (sPto !== configuredPuntoVenta && selectedDocType.startsWith('FACTURA')) return;
+        const rawDoc = String(s.documentNumber || s.ticketNumber || '');
+        const match = rawDoc.match(/(\d+)$/);
+        if (match) {
+          const parsed = parseInt(match[1], 10);
+          if (!Number.isNaN(parsed) && parsed > maxSeq) maxSeq = parsed;
+        }
+      }
+    });
+    const num = (maxSeq + 1).toString().padStart(8, '0');
+    return `${ptoVtaStr}-${num}`;
+  }, [sales, selectedDocType, docNumberCustom, configuredPuntoVenta, ptoVtaStr]);
 
   // --- PRODUCTOS Y SERVICIOS DEL COMPROBANTE (con soporte de precarga) ---
   const [skuInput, setSkuInput] = useState('');
@@ -232,7 +257,9 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
         setIsSearchProductsModalOpen(true);
       } else if (e.key === 'F10') {
         e.preventDefault();
-        handleEmitVoucher();
+        if (!isEmittingRef.current && !emittedVoucher) {
+          handleEmitVoucher();
+        }
       } else if (e.key === 'F11') {
         e.preventDefault();
         docNumberInputRef.current?.focus();
@@ -521,110 +548,120 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
   }, [items, discountsList, selectedDocType, advancePayment]);
 
   // --- EMITIR COMPROBANTE / FACTURAR ---
-  const handleEmitVoucher = () => {
+  const handleEmitVoucher = async () => {
+    if (isEmittingRef.current) return;
+
     if (items.length === 0) {
       alert('⚠️ No hay productos o servicios cargados en el comprobante.');
       return;
     }
 
-    const docDef = DOCUMENT_DEFINITIONS[selectedDocType] || DOCUMENT_DEFINITIONS.PRESUPUESTO;
-    const documentTypeKey = selectedDocType.toLowerCase();
-
-    // 1. Descontar inventario si el comprobante afecta stock
-    if (docDef.affectsStock) {
-      items.forEach(item => {
-        if (item.productId || item.sku) {
-          updateProductStock(item.productId || item.sku, -item.quantity, true);
-        }
-      });
-    }
-
-    // 2. Registrar venta en el sistema (Caja Diaria / PostgreSQL)
     const isFiscal = selectedDocType.startsWith('FACTURA');
-    const caeDateObj = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
-    const generatedCae = `74${String(Date.now()).slice(-6)}${String(Math.floor(100000 + Math.random() * 900000))}`.slice(0, 14);
-
-    const newSale = {
-      id: `sale-${Date.now()}`,
-      documentType: selectedDocType,
-      documentNumber: currentDocNumber,
-      ticketNumber: `#${currentDocNumber}`,
-      cae: isFiscal ? generatedCae : null,
-      caeVto: isFiscal ? caeDateObj.toLocaleDateString('es-AR') : null,
-      createdAt: new Date().toISOString(),
-      formattedDate: new Date().toLocaleString('es-AR'),
-      items: items.map(i => ({
-        id: i.id,
-        sku: i.sku,
-        name: i.name,
-        color: i.color,
-        quantity: i.quantity,
-        price: i.price,
-        ivaPercent: i.ivaPercent,
-        discountPercent: i.discountPercent,
-        subtotal: i.quantity * i.price
-      })),
-      subtotal: calculations.neto,
-      discountAmount: calculations.totalDiscounts,
-      total: calculations.total,
-      advancePayment: advancePayment,
-      balanceDue: calculations.saldo,
-      paymentMethod: paymentMethod,
-      customer: {
-        name: clientName,
-        docType: docType,
-        docNumber: docNumber,
-        taxCondition: taxCondition,
-        email: clientEmail,
-        phone: clientPhone,
-        address: clientAddress,
-        notes: clientInternalNotes
-      },
-      discounts: discountsList,
-      notes: voucherNotes,
-      seller: 'Operador Mostrador Montec',
-      isBudget: !docDef.affectsCash
-    };
-
-    if (typeof recordSale === 'function') {
-      recordSale(newSale);
+    if (isFiscal && !isAfipConfigured) {
+      alert('⚠️ ARCA / AFIP no está configurado (falta CUIT real o activación). Configurá ARCA en "Configuración ARCA & ARBA" o elegí TICKET X / PRESUPUESTO para continuar.');
+      setIsFiscalModalOpen(true);
+      return;
     }
 
-    if (typeof onEmitSuccess === 'function') {
-      try {
-        onEmitSuccess(newSale);
-      } catch (err) {
-        console.error('Error invoking onEmitSuccess:', err);
-      }
-    }
+    isEmittingRef.current = true;
+    setIsEmitting(true);
 
-    // Persistir cliente en padrón fiscal local si tiene DNI o CUIT
-    if (docNumber && docNumber.trim() && clientName && clientName !== 'CONSUMIDOR FINAL') {
-      if (api && typeof api.savePadronClient === 'function') {
-        api.savePadronClient({
+    try {
+      const docDef = DOCUMENT_DEFINITIONS[selectedDocType] || DOCUMENT_DEFINITIONS.PRESUPUESTO;
+      const canonicalDocType = selectedDocType.toLowerCase();
+      const isBudget = !docDef.affectsCash || canonicalDocType === 'presupuesto';
+      const cashCollectedNow = isBudget ? 0 : calculations.saldo;
+
+      // 1. Construir payload de venta sin CAE inventado (solo ARCA real asigna CAE)
+      const salePayload = {
+        documentType: canonicalDocType,
+        documentNumber: currentDocNumber,
+        ticketNumber: `#${currentDocNumber}`,
+        puntoVenta: configuredPuntoVenta,
+        cae: null,
+        caeVto: null,
+        createdAt: new Date().toISOString(),
+        formattedDate: new Date().toLocaleString('es-AR'),
+        items: items.map(i => ({
+          id: i.id,
+          productId: i.productId || null,
+          sku: i.sku,
+          name: i.name,
+          color: i.color,
+          quantity: i.quantity,
+          price: i.price,
+          ivaPercent: i.ivaPercent,
+          discountPercent: i.discountPercent,
+          subtotal: i.quantity * i.price
+        })),
+        subtotal: calculations.neto,
+        discountAmount: calculations.totalDiscounts,
+        total: calculations.total,
+        advancePayment: Number(advancePayment) || 0,
+        cashCollected: cashCollectedNow,
+        balanceDue: calculations.saldo,
+        orderRef: initialData?.orderRef || null,
+        paymentMethod: paymentMethod,
+        customer: {
           name: clientName,
-          docType,
-          docNumber: docNumber.trim(),
-          taxCondition,
-          phone: clientPhone,
+          docType: docType,
+          docNumber: docNumber,
+          taxCondition: taxCondition,
           email: clientEmail,
-          address: clientAddress
-        }).catch(() => null);
+          phone: clientPhone,
+          address: clientAddress,
+          notes: clientInternalNotes
+        },
+        discounts: discountsList,
+        notes: voucherNotes,
+        seller: 'Operador Mostrador Montec',
+        isBudget,
+        skipLocalStockUpdate: !docDef.affectsStock
+      };
+
+      // 2. Registrar en PostgreSQL (esperando confirmación idempotente) y actualizar estado local
+      let persistedSale = salePayload;
+      if (typeof recordSaleAsync === 'function') {
+        persistedSale = await recordSaleAsync(salePayload);
+      } else if (typeof recordSale === 'function') {
+        persistedSale = recordSale(salePayload);
       }
-    }
 
-    // Mostrar modal de confirmación / impresión
-    setEmittedVoucher(newSale);
+      if (typeof onEmitSuccess === 'function') {
+        try {
+          onEmitSuccess(persistedSale);
+        } catch (err) {
+          console.error('Error invoking onEmitSuccess:', err);
+        }
+      }
 
-    // Si la opción de imprimir estaba marcada y es navegador
-    if (optionPrint) {
-      setTimeout(() => {
-        window.print();
-      }, 600);
+      // 3. Persistir cliente en padrón fiscal local si tiene DNI o CUIT
+      if (docNumber && docNumber.trim() && clientName && clientName !== 'CONSUMIDOR FINAL') {
+        if (api && typeof api.savePadronClient === 'function') {
+          api.savePadronClient({
+            name: clientName,
+            docType,
+            docNumber: docNumber.trim(),
+            taxCondition,
+            phone: clientPhone,
+            email: clientEmail,
+            address: clientAddress
+          }).catch(() => null);
+        }
+      }
+
+      // 4. Mostrar modal de confirmación / impresión (OfficialFiscalInvoice maneja autoPrint vía Portal + rAF)
+      setEmittedVoucher(persistedSale);
+    } catch (err) {
+      console.error('Error al emitir comprobante:', err);
+      alert('❌ No se pudo emitir el comprobante: ' + (err?.message || 'Error inesperado'));
+    } finally {
+      isEmittingRef.current = false;
+      setIsEmitting(false);
     }
   };
 
-  // Limpiar comprobante para uno nuevo (vuelve a Consumidor Final y Factura B por defecto)
+  // Limpiar comprobante para uno nuevo
   const resetForm = () => {
     setItems([]);
     setDiscountsList([]);
@@ -639,7 +676,7 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
     setClientPhone('');
     setClientAddress('');
     setClientInternalNotes('');
-    setSelectedDocType('FACTURA_B');
+    setSelectedDocType(isAfipConfigured ? 'FACTURA_B' : 'TICKET_X');
     setEmittedVoucher(null);
   };
 
@@ -662,9 +699,11 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
             }`}>
               <span>Facturación & Punto de Venta</span>
               <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
-                isLight ? 'bg-emerald-50 text-emerald-700 border-emerald-300 font-bold' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                isAfipConfigured
+                  ? (isLight ? 'bg-emerald-50 text-emerald-700 border-emerald-300 font-bold' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30')
+                  : (isLight ? 'bg-amber-50 text-amber-700 border-amber-300 font-bold' : 'bg-amber-500/20 text-amber-300 border-amber-500/30')
               }`}>
-                Operativo
+                {isAfipConfigured ? `ARCA Activo • PV ${ptoVtaStr}` : 'ARCA No configurado'}
               </span>
             </h2>
             <p className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-zinc-400'}`}>
@@ -1410,14 +1449,23 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
             <button
               type="button"
               onClick={handleEmitVoucher}
-              className="w-full py-4 px-3 rounded-xl bg-gradient-to-r from-blue-700 to-indigo-800 hover:from-blue-600 hover:to-indigo-700 text-white font-extrabold text-base sm:text-lg flex flex-col items-center justify-center shadow-lg shadow-blue-900/40 border border-blue-400/30 cursor-pointer active:scale-98 transition-all"
+              disabled={isEmitting}
+              className={`w-full py-4 px-3 rounded-xl font-extrabold text-base sm:text-lg flex flex-col items-center justify-center shadow-lg border transition-all ${
+                isEmitting
+                  ? 'bg-zinc-700 text-zinc-300 border-zinc-600 cursor-wait opacity-80'
+                  : 'bg-gradient-to-r from-blue-700 to-indigo-800 hover:from-blue-600 hover:to-indigo-700 text-white shadow-blue-900/40 border-blue-400/30 cursor-pointer active:scale-98'
+              }`}
             >
               <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-6 h-6 text-emerald-400" />
-                <span>Facturar [F10]</span>
+                {isEmitting ? (
+                  <RefreshCw className="w-6 h-6 text-sky-300 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+                )}
+                <span>{isEmitting ? 'Emitiendo...' : 'Facturar [F10]'}</span>
               </div>
               <span className="text-[10px] font-normal text-blue-200 mt-0.5">
-                Emitir {DOCUMENT_DEFINITIONS[selectedDocType]?.label}
+                {isEmitting ? 'Registrando en servidor...' : `Emitir ${DOCUMENT_DEFINITIONS[selectedDocType]?.label}`}
               </span>
             </button>
 
@@ -1944,6 +1992,7 @@ export default function CommercialInvoicePOS({ onOpenDailyCash, onClose, initial
         <OfficialFiscalInvoice
           voucher={emittedVoucher}
           businessConfig={businessConfig}
+          autoPrint={optionPrint}
           onClose={() => {
             setEmittedVoucher(null);
             resetForm();

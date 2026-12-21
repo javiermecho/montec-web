@@ -535,8 +535,11 @@
     display: none !important;
   }
 
-  /* 3. Aislamiento estricto si el Comprobante Fiscal ARCA o Ticket está abierto */
-  body:has(#printable-fiscal-invoice) > #root > *:not(:has(#printable-fiscal-invoice)),
+  /* 3. Aislamiento estricto si el Comprobante Fiscal ARCA (Portal en body) o Ticket está abierto */
+  body:has(#printable-fiscal-invoice) > *:not(#printable-fiscal-invoice) {
+    display: none !important;
+  }
+
   body:has(#printable-order-ticket) > #root > *:not(:has(#printable-order-ticket)) {
     display: none !important;
   }
@@ -557,6 +560,20 @@
     box-shadow: none !important;
     overflow: visible !important;
     z-index: 99999 !important;
+  }
+
+  /* Modo Ticket Térmico 80mm: ancho real sin recorte de márgenes A4 */
+  #printable-fiscal-invoice[data-print-mode="ticket"] {
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 auto !important;
+  }
+
+  #printable-fiscal-invoice[data-print-mode="ticket"] .ticket-80mm-sheet {
+    width: 76mm !important;
+    max-width: 76mm !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
 
   @page {

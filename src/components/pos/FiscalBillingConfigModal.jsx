@@ -27,20 +27,21 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
   const business = businessConfig?.business || {};
   const afip = businessConfig?.afip || {};
 
-  // Estados locales del formulario
+  // Estados locales del formulario (sin datos fiscales ficticios)
   const [companyName, setCompanyName] = useState(business.legalName || business.fantasyName || 'MONTEC SERVICIO TÉCNICO');
-  const [cuit, setCuit] = useState(business.cuit || '20-38492019-4');
-  const [iibb, setIibb] = useState(business.iibb || '20-38492019-4');
-  const [startActivityDate, setStartActivityDate] = useState(business.startActivityDate || '2020-01-15');
-  const [ivaCondition, setIvaCondition] = useState(business.ivaCondition || 'Responsable Inscripto');
+  const [cuit, setCuit] = useState(business.cuit || '');
+  const [iibb, setIibb] = useState(business.iibb || '');
+  const [startActivityDate, setStartActivityDate] = useState(business.startActivityDate || '');
+  const [ivaCondition, setIvaCondition] = useState(business.ivaCondition || 'Monotributo');
+  const [puntoVenta, setPuntoVenta] = useState(String(afip.puntoVenta || 1));
 
   // Estados de Facturación Electrónica ARCA (Robot automático)
-  const [claveFiscalCuit, setClaveFiscalCuit] = useState(afip.claveFiscalCuit || business.cuit || '20-38492019-4');
+  const [claveFiscalCuit, setClaveFiscalCuit] = useState(afip.claveFiscalCuit || business.cuit || '');
   const [claveFiscalPassword, setClaveFiscalPassword] = useState(afip.claveFiscalPassword || '');
   const [showPassword, setShowPassword] = useState(false);
   
-  const [status, setStatus] = useState(afip.status || 'active'); // 'active' | 'inactive' | 'pending'
-  const [certificateExpiration, setCertificateExpiration] = useState(afip.certificateExpiration || '5/1/2028');
+  const [status, setStatus] = useState(afip.status || 'inactive'); // 'active' | 'inactive' | 'pending'
+  const [certificateExpiration, setCertificateExpiration] = useState(afip.certificateExpiration || '');
 
   // Estados de feedback
   const [isRunningRobot, setIsRunningRobot] = useState(false);
@@ -56,15 +57,16 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
     if (businessConfig && !isInitialized.current) {
       isInitialized.current = true;
       setCompanyName(businessConfig.business?.legalName || businessConfig.business?.fantasyName || 'MONTEC SERVICIO TÉCNICO');
-      setCuit(businessConfig.business?.cuit || '20-38492019-4');
-      setIibb(businessConfig.business?.iibb || '20-38492019-4');
-      setStartActivityDate(businessConfig.business?.startActivityDate || '2020-01-15');
-      setIvaCondition(businessConfig.business?.ivaCondition || 'Responsable Inscripto');
+      setCuit(businessConfig.business?.cuit || '');
+      setIibb(businessConfig.business?.iibb || '');
+      setStartActivityDate(businessConfig.business?.startActivityDate || '');
+      setIvaCondition(businessConfig.business?.ivaCondition || 'Monotributo');
+      setPuntoVenta(String(businessConfig.afip?.puntoVenta || 1));
       
-      setClaveFiscalCuit(businessConfig.afip?.claveFiscalCuit || businessConfig.business?.cuit || '20-38492019-4');
+      setClaveFiscalCuit(businessConfig.afip?.claveFiscalCuit || businessConfig.business?.cuit || '');
       setClaveFiscalPassword(businessConfig.afip?.claveFiscalPassword || '');
-      setStatus(businessConfig.afip?.status || 'active');
-      setCertificateExpiration(businessConfig.afip?.certificateExpiration || '5/1/2028');
+      setStatus(businessConfig.afip?.status || 'inactive');
+      setCertificateExpiration(businessConfig.afip?.certificateExpiration || '');
     }
   }, [businessConfig]);
 
@@ -106,6 +108,7 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
           status: status,
           certificateExpiration: certificateExpiration,
           cuit: cleanCuit,
+          puntoVenta: Math.max(1, parseInt(puntoVenta, 10) || 1),
           claveFiscalCuit: claveFiscalCuit.trim(),
           claveFiscalPassword: claveFiscalPassword
         }
@@ -143,7 +146,7 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
       const res = await activateAfipRobot({
         cuit: claveFiscalCuit,
         claveFiscalPassword: claveFiscalPassword,
-        puntoVenta: afip.puntoVenta || 1,
+        puntoVenta: Math.max(1, parseInt(puntoVenta, 10) || 1),
         environment: afip.environment || 'produccion'
       });
 
@@ -163,7 +166,8 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
           afip: {
             ...(businessConfig?.afip || {}),
             status: 'active',
-            certificateExpiration: res.certificateExpiration || '5/1/2028',
+            certificateExpiration: res.certificateExpiration || '',
+            puntoVenta: Math.max(1, parseInt(puntoVenta, 10) || 1),
             cuit: claveFiscalCuit.trim(),
             claveFiscalCuit: claveFiscalCuit.trim(),
             claveFiscalPassword: claveFiscalPassword
@@ -331,7 +335,7 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
                   spellCheck="false"
                   value={cuit}
                   onChange={(e) => setCuit(e.target.value)}
-                  placeholder="20-38492019-4"
+                  placeholder="XX-XXXXXXXX-X"
                   className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono font-bold transition-colors outline-none ${
                     isLight 
                       ? 'bg-white border-slate-300 text-slate-900 focus:border-[#FF5500]' 
@@ -353,7 +357,7 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
                   spellCheck="false"
                   value={iibb}
                   onChange={(e) => setIibb(e.target.value)}
-                  placeholder="20-38492019-4"
+                  placeholder="XX-XXXXXXXX-X"
                   className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono font-bold transition-colors outline-none ${
                     isLight 
                       ? 'bg-white border-slate-300 text-slate-900 focus:border-[#FF5500]' 
@@ -375,6 +379,26 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
                   value={startActivityDate}
                   onChange={(e) => setStartActivityDate(e.target.value)}
                   className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold transition-colors outline-none ${
+                    isLight 
+                      ? 'bg-white border-slate-300 text-slate-900 focus:border-[#FF5500]' 
+                      : 'bg-zinc-950/80 border-zinc-700/80 text-white focus:border-[#FF5500]'
+                  }`}
+                />
+              </div>
+
+              {/* Punto de Venta ARCA */}
+              <div>
+                <label className={`block mb-1.5 font-semibold ${isLight ? 'text-slate-700' : 'text-zinc-300'}`}>
+                  Punto de Venta habilitado en ARCA:
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="99999"
+                  value={puntoVenta}
+                  onChange={(e) => setPuntoVenta(e.target.value)}
+                  placeholder="1"
+                  className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono font-bold transition-colors outline-none ${
                     isLight 
                       ? 'bg-white border-slate-300 text-slate-900 focus:border-[#FF5500]' 
                       : 'bg-zinc-950/80 border-zinc-700/80 text-white focus:border-[#FF5500]'
@@ -430,26 +454,30 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
                 </span>
               </div>
               <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider ${
-                status === 'active'
+                status === 'active' && cuit.replace(/[^0-9]/g, '').length === 11
                   ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                   : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
               }`}>
-                {status === 'active' ? 'Activada' : 'Inactiva'}
+                {status === 'active' && cuit.replace(/[^0-9]/g, '').length === 11 ? 'Activada' : 'No configurado'}
               </span>
             </div>
 
             {/* ESTADO Y FECHA DE VENCIMIENTO */}
             <div className="mb-4">
               <div className={`text-2xl sm:text-3xl font-heading font-black tracking-tight ${
-                status === 'active' ? 'text-emerald-400' : 'text-zinc-400'
+                status === 'active' && cuit.replace(/[^0-9]/g, '').length === 11 ? 'text-emerald-400' : 'text-amber-400'
               }`}>
-                {status === 'active' ? 'Activada' : 'Desactivada'}
+                {status === 'active' && cuit.replace(/[^0-9]/g, '').length === 11 ? 'Activada' : 'No configurado'}
               </div>
               <div className={`text-xs mt-1 font-medium ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
-                {status === 'active' ? (
-                  <>El certificado vence el: <strong className={isLight ? 'text-slate-900 font-mono' : 'text-white font-mono'}>{certificateExpiration}</strong></>
+                {status === 'active' && cuit.replace(/[^0-9]/g, '').length === 11 ? (
+                  certificateExpiration ? (
+                    <>El certificado vence el: <strong className={isLight ? 'text-slate-900 font-mono' : 'text-white font-mono'}>{certificateExpiration}</strong></>
+                  ) : (
+                    <span>Vinculado — sin fecha de vencimiento registrada</span>
+                  )
                 ) : (
-                  <span className="text-amber-400">Pendiente de vincular certificado con ARCA</span>
+                  <span className="text-amber-400">Ingresá tu CUIT real y vinculá ARCA para habilitar Facturas A/B/C</span>
                 )}
               </div>
             </div>
@@ -483,7 +511,7 @@ export default function FiscalBillingConfigModal({ isOpen = true, onClose, isEmb
                   spellCheck="false"
                   value={claveFiscalCuit}
                   onChange={(e) => setClaveFiscalCuit(e.target.value)}
-                  placeholder="20384920194"
+                  placeholder="Ingresá tu CUIT (11 dígitos)"
                   className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono font-bold transition-colors outline-none ${
                     isLight 
                       ? 'bg-white border-slate-300 text-slate-900 focus:border-[#FF5500]' 

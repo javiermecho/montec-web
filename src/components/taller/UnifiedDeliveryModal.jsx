@@ -68,7 +68,7 @@ export default function UnifiedDeliveryModal(props) {
 }
 
 function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
-  const { inventory, recordUnifiedDelivery, businessConfig, updateOrderPartCost, markOrderAsInvoiced } = useData();
+  const { inventory, sales = [], recordUnifiedDelivery, businessConfig, updateOrderPartCost } = useData();
 
   // ─── ESTADOS LOCALES & METADATA CONTABLE ───────────────────────
   const repairBudgetTotal = Number(
@@ -81,8 +81,21 @@ function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
   const saldoRealReparacion = Math.max(0, repairBudgetTotal - depositPaid);
   const rawBalanceDue = saldoRealReparacion;
 
-  const isOrderAlreadyInvoiced = Boolean(order.isFacturada || order.service?.isFacturada);
-  const existingFacturaNumero = order.facturaNumero || order.service?.facturaNumero || '';
+  // Verificar también en el libro de ventas si esta orden ya tiene un comprobante final emitido (evita doble facturación)
+  const existingSaleForOrder = useMemo(() => {
+    const targetOrderNum = String(order.orderNumber || '').trim();
+    if (!targetOrderNum) return null;
+    return (sales || []).find(s => {
+      if (!s || s.isBudget || s.isDeposit || s.source === 'taller_deposit') return false;
+      const docType = String(s.documentType || '').toLowerCase();
+      if (docType === 'presupuesto' || docType === 'recibo') return false;
+      if (s.orderRef && String(s.orderRef).trim() === targetOrderNum) return true;
+      return Array.isArray(s.items) && s.items.some(it => String(it.name || '').includes(`Orden ${targetOrderNum}`));
+    }) || null;
+  }, [sales, order.orderNumber]);
+
+  const isOrderAlreadyInvoiced = Boolean(order.isFacturada || order.service?.isFacturada || existingSaleForOrder);
+  const existingFacturaNumero = order.facturaNumero || order.service?.facturaNumero || existingSaleForOrder?.documentNumber || existingSaleForOrder?.ticketNumber || '';
 
   // Costo de repuesto & Buscador en proveedores
   const [partCost, setPartCost] = useState(order.partCost !== undefined ? Number(order.partCost) : 0);
@@ -313,7 +326,9 @@ function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
   };
 
   // ─── HANDLER POST-EMISIÓN DE FACTURA ──────────────────────────
-  const handleInvoiceCompleted = (emittedSale) => {
+  // NOTA: NO llamar a markOrderAsInvoiced por separado porque disparaba un PATCH paralelo sin status:'delivered'
+  // que podía pisar la entrega (race condition). recordUnifiedDelivery persiste status:'delivered' + isFacturada juntos.
+  const handleInvoiceCompleted = async (emittedSale) => {
     setInvoiceCompleted(true);
     setShowInvoiceModal(false);
     
@@ -325,17 +340,13 @@ function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
       facturaNumero: invoiceNum,
       alreadyRecordedInSales: true
     };
-    
-    if (markOrderAsInvoiced) {
-      markOrderAsInvoiced(order.id, invoiceNum);
-    }
 
     if (recordUnifiedDelivery) {
-      recordUnifiedDelivery(payload);
+      await recordUnifiedDelivery(payload);
     }
 
     setCompletedSale(payload);
-    showToast(`✅ Factura ${invoiceNum} emitida y cobro registrado. Orden entregada correctamente.`, 'success', 5000);
+    showToast(`✅ Comprobante ${invoiceNum} emitido y orden marcada como ENTREGADA.`, 'success', 5000);
 
     if (onDelivered) {
       onDelivered(order.id, payload);
@@ -487,6 +498,9 @@ function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
       });
     }
 
+    const cleanAfipCuit = String(businessConfig?.business?.cuit || businessConfig?.afip?.cuit || '').replace(/[^0-9]/g, '');
+    const isAfipReady = businessConfig?.afip?.status === 'active' && cleanAfipCuit.length === 11;
+
     return {
       client: {
         name: (payload.clientName || 'CONSUMIDOR FINAL').toUpperCase(),
@@ -500,8 +514,8 @@ function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
       items,
       paymentMethod: paymentMethodToLabel[payload.paymentMethod] || 'Efectivo',
       notes: `Entrega de reparación - Orden ${payload.orderNumber}.${depositPaid > 0 ? ` Seña previa imputada: $${depositPaid.toLocaleString('es-AR')}.` : ''} ${payload.notes || ''}`.trim(),
-      documentType: 'FACTURA_B',
-      // Imputamos la seña previa para que el POS calcule el saldo real a cobrar hoy en mostrador
+      documentType: isAfipReady ? 'FACTURA_B' : 'TICKET_X',
+      // Imputamos la seña previa para que el POS emita por el total pero asiente en Caja Diaria únicamente el saldo cobrado hoy
       advancePayment: depositPaid,
       orderRef: payload.orderNumber
     };
@@ -511,12 +525,15 @@ function UnifiedDeliveryModalContent({ order, isOpen, onClose, onDelivered }) {
   const buildVoucherFromCompletedSale = () => {
     const init = buildInvoiceInitialData();
     const totalAmount = init.items.reduce((s, it) => s + (it.price * (it.quantity || 1)), 0);
+    const ptoVta = String(parseInt(businessConfig?.afip?.puntoVenta || 1, 10) || 1).padStart(5, '0');
     return {
       ...init,
       customer: init.client,
       subtotal: totalAmount,
       total: totalAmount,
-      documentNumber: completedSale?.facturaNumero || `00001-${(order.orderNumber || '').replace(/[^0-9]/g, '').padStart(8, '0')}`,
+      advancePayment: depositPaid,
+      cashCollected: Math.max(0, totalAmount - depositPaid),
+      documentNumber: completedSale?.facturaNumero || `${ptoVta}-${(order.orderNumber || '').replace(/[^0-9]/g, '').padStart(8, '0')}`,
       createdAt: completedSale?.deliveredAt || new Date().toISOString(),
       orderRef: order.orderNumber,
       deviceModel: `${order.device?.brand || ''} ${order.device?.model || ''}`.trim(),

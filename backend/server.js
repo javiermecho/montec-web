@@ -157,6 +157,11 @@ const mapDbOrderToFrontend = (row) => {
   const partSupplierStr = String(serviceData.partSupplier || row.service_data?.partSupplier || '').trim();
   const partNameStr = String(serviceData.partName || row.service_data?.partName || '').trim();
 
+  const isFacturadaBool = Boolean(serviceData.isFacturada);
+  const facturaNumeroStr = String(serviceData.facturaNumero || '').trim();
+  const repairResolutionStr = serviceData.repairResolution || null;
+  const isRepairedBool = serviceData.isRepaired !== undefined ? Boolean(serviceData.isRepaired) : undefined;
+
   const customerObj = {
     name: row.client_name,
     phone: row.client_phone,
@@ -167,6 +172,10 @@ const mapDbOrderToFrontend = (row) => {
     partCost: partCostNum,
     partSupplier: partSupplierStr,
     partName: partNameStr,
+    isFacturada: isFacturadaBool,
+    facturaNumero: facturaNumeroStr,
+    repairResolution: repairResolutionStr,
+    isRepaired: isRepairedBool,
     status: row.status,
     budgetTotal: parseFloat(row.budget_total || 0),
     deposit: parseFloat(row.deposit || 0),
@@ -181,6 +190,10 @@ const mapDbOrderToFrontend = (row) => {
     partCost: partCostNum,
     partSupplier: partSupplierStr,
     partName: partNameStr,
+    isFacturada: isFacturadaBool,
+    facturaNumero: facturaNumeroStr,
+    repairResolution: repairResolutionStr,
+    isRepaired: isRepairedBool,
     status: row.status,
     customer: customerObj,
     client: customerObj,
@@ -809,7 +822,21 @@ app.post('/api/orders', requireAuth, async (req, res) => {
 // Actualizar estado e informe técnico de una orden
 app.patch('/api/orders/:id/status', requireAuth, async (req, res) => {
   const { id } = req.params;
-  const { status, technicalReport, operator, internalNotes, budgetTotal, partCost, partSupplier, partName } = req.body;
+  const {
+    status,
+    technicalReport,
+    operator,
+    internalNotes,
+    budgetTotal,
+    partCost,
+    partSupplier,
+    partName,
+    isFacturada,
+    facturaNumero,
+    repairResolution,
+    isRepaired,
+    deliveredAt
+  } = req.body;
   const dbConnected = await isDbConnected();
 
   if (!dbConnected) {
@@ -862,6 +889,21 @@ app.patch('/api/orders/:id/status', requireAuth, async (req, res) => {
     }
     if (partName !== undefined) {
       updatedServiceData.partName = String(partName).trim();
+    }
+    if (isFacturada !== undefined) {
+      updatedServiceData.isFacturada = Boolean(isFacturada);
+    }
+    if (facturaNumero !== undefined && facturaNumero !== null && String(facturaNumero).trim() !== '') {
+      updatedServiceData.facturaNumero = String(facturaNumero).trim();
+    }
+    if (repairResolution !== undefined && repairResolution !== null) {
+      updatedServiceData.repairResolution = String(repairResolution);
+    }
+    if (isRepaired !== undefined) {
+      updatedServiceData.isRepaired = Boolean(isRepaired);
+    }
+    if (newStatus === 'delivered') {
+      updatedServiceData.deliveredAt = deliveredAt || updatedServiceData.deliveredAt || new Date().toISOString();
     }
 
     const currentLogs = Array.isArray(currentOrder.logs) ? currentOrder.logs : [];
@@ -1494,6 +1536,62 @@ app.delete('/api/inventory/:id', requireAdmin, async (req, res) => {
 // 4. ENDPOINTS DE VENTAS & COMPROBANTES COMERCIALES
 // ==========================================
 
+// Helpers canónicos para comprobantes comerciales
+function normalizeDocumentType(raw) {
+  const clean = String(raw || 'ticket_x').trim().toLowerCase();
+  const map = {
+    factura_a: 'factura_a',
+    'factura a': 'factura_a',
+    factura_b: 'factura_b',
+    'factura b': 'factura_b',
+    factura_c: 'factura_c',
+    'factura c': 'factura_c',
+    remito: 'remito',
+    recibo: 'recibo',
+    presupuesto: 'presupuesto',
+    ticket_x: 'ticket_x',
+    ticket: 'ticket_x'
+  };
+  return map[clean] || clean || 'ticket_x';
+}
+
+function mapSaleRow(row) {
+  const cust = row.customer_data || {};
+  const docType = normalizeDocumentType(row.document_type || cust.documentType || 'ticket_x');
+  const total = parseFloat(row.total || 0);
+  const advancePayment = parseFloat(row.advance_payment || 0);
+  const isBudget = Boolean(row.is_budget || docType === 'presupuesto');
+  const cashCollected = row.cash_collected !== null && row.cash_collected !== undefined
+    ? parseFloat(row.cash_collected)
+    : (isBudget ? 0 : Math.max(0, total - advancePayment));
+
+  return {
+    id: row.id,
+    clientRequestId: row.client_request_id || null,
+    ticketNumber: row.ticket_number,
+    documentType: docType,
+    documentNumber: row.document_number || cust.documentNumber || row.ticket_number,
+    cae: row.cae || null,
+    caeVto: row.cae_vto || null,
+    puntoVenta: row.punto_venta ? parseInt(row.punto_venta, 10) : 1,
+    isBudget,
+    advancePayment,
+    cashCollected,
+    balanceDue: Math.max(0, total - advancePayment),
+    orderRef: row.order_ref || null,
+    notes: row.notes || '',
+    items: row.items || [],
+    subtotal: parseFloat(row.subtotal || row.total || 0),
+    discountAmount: parseFloat(row.discount || 0),
+    total,
+    paymentMethod: row.payment_method || 'Efectivo',
+    customer: cust,
+    seller: row.seller || 'Mostrador Montec',
+    createdAt: row.created_at,
+    formattedDate: new Date(row.created_at).toLocaleString('es-AR')
+  };
+}
+
 // Listar ventas históricas
 app.get('/api/sales', requireAuth, async (req, res) => {
   const { date, limit = 500 } = req.query;
@@ -1513,24 +1611,7 @@ app.get('/api/sales', requireAuth, async (req, res) => {
     }
 
     const result = await query(sql, params);
-    const mapped = result.rows.map(row => {
-      const cust = row.customer_data || {};
-      return {
-        id: row.id,
-        ticketNumber: row.ticket_number,
-        documentType: row.document_type || cust.documentType || 'ticket_x',
-        documentNumber: row.document_number || cust.documentNumber || row.ticket_number,
-        items: row.items || [],
-        subtotal: parseFloat(row.subtotal || row.total || 0),
-        discountAmount: parseFloat(row.discount || 0),
-        total: parseFloat(row.total || 0),
-        paymentMethod: row.payment_method || 'Efectivo',
-        customer: cust,
-        seller: row.seller || 'Mostrador Montec',
-        createdAt: row.created_at,
-        formattedDate: new Date(row.created_at).toLocaleString('es-AR')
-      };
-    });
+    const mapped = result.rows.map(mapSaleRow);
 
     res.json({
       success: true,
@@ -1542,18 +1623,28 @@ app.get('/api/sales', requireAuth, async (req, res) => {
   }
 });
 
-// Registrar venta y descontar stock automáticamente
+// Registrar venta y descontar stock automáticamente (idempotente por clientRequestId)
 app.post('/api/sales', requireAuth, async (req, res) => {
-  const { 
-    items, 
-    subtotal, 
-    discount, 
-    total, 
-    paymentMethod, 
-    customer, 
-    seller, 
+  const {
+    clientRequestId,
+    items,
+    subtotal,
+    discount,
+    total,
+    paymentMethod,
+    customer,
+    seller,
     documentType = 'ticket_x',
-    documentNumber 
+    documentNumber,
+    ticketNumber: requestedTicketNumber,
+    cae = null,
+    caeVto = null,
+    puntoVenta = 1,
+    isBudget = false,
+    advancePayment = 0,
+    cashCollected = undefined,
+    orderRef = null,
+    notes = ''
   } = req.body;
   const dbConnected = await isDbConnected();
 
@@ -1562,39 +1653,101 @@ app.post('/api/sales', requireAuth, async (req, res) => {
   }
 
   try {
-    // Generar ticket o comprobante correlativo
-    const ticketNumber = documentNumber || `TKT-${Date.now().toString().slice(-6)}`;
-    const docNum = documentNumber || ticketNumber;
-    
-    // Inserción de venta con tipo de documento comercial
+    // 1. Idempotencia: si ya existe una venta con este clientRequestId, devolverla sin duplicar ni volver a descontar stock
+    const cleanReqId = clientRequestId ? String(clientRequestId).trim().slice(0, 80) : null;
+    if (cleanReqId) {
+      const existing = await query('SELECT * FROM sales WHERE client_request_id = $1 LIMIT 1', [cleanReqId]);
+      if (existing.rowCount > 0) {
+        return res.status(200).json({
+          success: true,
+          idempotent: true,
+          message: 'Venta ya registrada previamente',
+          sale: mapSaleRow(existing.rows[0])
+        });
+      }
+    }
+
+    const normalizedDocType = normalizeDocumentType(documentType);
+    const finalIsBudget = Boolean(isBudget || normalizedDocType === 'presupuesto');
+    const numericTotal = parseFloat(total || 0);
+    const numericAdvance = parseFloat(advancePayment || 0);
+    const numericCashCollected = finalIsBudget
+      ? 0
+      : (cashCollected !== undefined && cashCollected !== null
+          ? parseFloat(cashCollected)
+          : Math.max(0, numericTotal - numericAdvance));
+    const numericPuntoVenta = parseInt(puntoVenta, 10) || 1;
+
+    // 2. Resolver ticketNumber / documentNumber sin colisiones UNIQUE(ticket_number)
+    let baseTicket = String(requestedTicketNumber || documentNumber || '').trim();
+    if (!baseTicket) {
+      const ptoStr = String(numericPuntoVenta).padStart(5, '0');
+      const seqRes = await query(
+        'SELECT COUNT(*)::int AS cnt FROM sales WHERE LOWER(document_type) = $1 AND COALESCE(punto_venta, 1) = $2',
+        [normalizedDocType, numericPuntoVenta]
+      );
+      const nextNum = (seqRes.rows[0]?.cnt || 0) + 1;
+      baseTicket = `${ptoStr}-${String(nextNum).padStart(8, '0')}`;
+    }
+
+    let finalTicketNumber = baseTicket;
+    let finalDocNumber = String(documentNumber || baseTicket).trim();
+    const dupCheck = await query('SELECT id FROM sales WHERE ticket_number = $1 LIMIT 1', [finalTicketNumber]);
+    if (dupCheck.rowCount > 0) {
+      // Generar siguiente número correlativo o sufijo único para evitar fallo UNIQUE
+      const ptoStr = String(numericPuntoVenta).padStart(5, '0');
+      const countRes = await query('SELECT COALESCE(MAX(id), 0)::int + 1 AS next_id FROM sales');
+      const fallbackSeq = countRes.rows[0]?.next_id || Date.now().toString().slice(-6);
+      finalTicketNumber = `${ptoStr}-${String(fallbackSeq).padStart(8, '0')}`;
+      finalDocNumber = finalTicketNumber;
+    }
+
+    // 3. Inserción de venta con todos los campos fiscales y contables
     const insertSaleSql = `
-      INSERT INTO sales (ticket_number, document_type, document_number, items, subtotal, discount, total, payment_method, customer_data, seller)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      INSERT INTO sales (
+        client_request_id, ticket_number, document_type, document_number,
+        cae, cae_vto, punto_venta, is_budget, advance_payment, cash_collected,
+        order_ref, notes, items, subtotal, discount, total, payment_method, customer_data, seller
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
       RETURNING *;
     `;
 
     const saleResult = await query(insertSaleSql, [
-      ticketNumber,
-      documentType || 'ticket_x',
-      docNum,
+      cleanReqId,
+      finalTicketNumber,
+      normalizedDocType,
+      finalDocNumber,
+      cae || null,
+      caeVto || null,
+      numericPuntoVenta,
+      finalIsBudget,
+      numericAdvance,
+      numericCashCollected,
+      orderRef || null,
+      notes || '',
       JSON.stringify(items || []),
       parseFloat(subtotal || total || 0),
       parseFloat(discount || 0),
-      parseFloat(total || 0),
+      numericTotal,
       paymentMethod || 'Efectivo',
       JSON.stringify(customer || {}),
       seller || 'Mostrador Montec'
     ]);
 
-    // Descontar stock de cada producto vendido
-    if (Array.isArray(items)) {
+    // 4. Descontar stock de cada producto vendido (solo si no es presupuesto ni recibo)
+    if (!finalIsBudget && normalizedDocType !== 'recibo' && Array.isArray(items)) {
       for (const item of items) {
-        if (item.id || item.sku) {
+        if (item.isService) continue;
+        if (item.productId || item.id || item.sku) {
+          const idCandidate = Number.isInteger(Number(item.productId || item.id))
+            ? Number(item.productId || item.id)
+            : null;
           await query(`
-            UPDATE inventory 
-            SET stock = GREATEST(0, stock - $1), updated_at = CURRENT_TIMESTAMP 
-            WHERE id = $2 OR sku = $3
-          `, [item.quantity || 1, item.id || null, item.sku || null]);
+            UPDATE inventory
+            SET stock = GREATEST(0, stock - $1), updated_at = CURRENT_TIMESTAMP
+            WHERE ($2::int IS NOT NULL AND id = $2) OR ($3::text IS NOT NULL AND sku = $3)
+          `, [Number(item.quantity) || 1, idCandidate, item.sku || null]);
         }
       }
     }
@@ -1603,21 +1756,7 @@ app.post('/api/sales', requireAuth, async (req, res) => {
     res.status(201).json({
       success: true,
       message: 'Venta registrada y stock actualizado con éxito',
-      sale: {
-        id: createdRow.id,
-        ticketNumber: createdRow.ticket_number,
-        documentType: createdRow.document_type,
-        documentNumber: createdRow.document_number,
-        items: createdRow.items,
-        subtotal: parseFloat(createdRow.subtotal),
-        discountAmount: parseFloat(createdRow.discount),
-        total: parseFloat(createdRow.total),
-        paymentMethod: createdRow.payment_method,
-        customer: createdRow.customer_data,
-        seller: createdRow.seller,
-        createdAt: createdRow.created_at,
-        formattedDate: new Date(createdRow.created_at).toLocaleString('es-AR')
-      }
+      sale: mapSaleRow(createdRow)
     });
   } catch (error) {
     console.error('❌ Error al registrar venta:', error);
@@ -1625,10 +1764,10 @@ app.post('/api/sales', requireAuth, async (req, res) => {
   }
 });
 
-// Actualizar tipo de documento o cliente de una venta existente
+// Actualizar tipo de documento, datos fiscales o cliente de una venta existente
 app.patch('/api/sales/:id', requireAuth, async (req, res) => {
   const { id } = req.params;
-  const { documentType, documentNumber, customer } = req.body;
+  const { documentType, documentNumber, customer, cae, caeVto, puntoVenta, notes, orderRef, cashCollected, advancePayment, isBudget } = req.body;
   const dbConnected = await isDbConnected();
 
   if (!dbConnected) {
@@ -1642,7 +1781,7 @@ app.patch('/api/sales/:id', requireAuth, async (req, res) => {
 
     if (documentType !== undefined) {
       fields.push(`document_type = $${idx++}`);
-      params.push(documentType);
+      params.push(normalizeDocumentType(documentType));
     }
     if (documentNumber !== undefined) {
       fields.push(`document_number = $${idx++}`);
@@ -1652,13 +1791,45 @@ app.patch('/api/sales/:id', requireAuth, async (req, res) => {
       fields.push(`customer_data = $${idx++}`);
       params.push(JSON.stringify(customer));
     }
+    if (cae !== undefined) {
+      fields.push(`cae = $${idx++}`);
+      params.push(cae);
+    }
+    if (caeVto !== undefined) {
+      fields.push(`cae_vto = $${idx++}`);
+      params.push(caeVto);
+    }
+    if (puntoVenta !== undefined) {
+      fields.push(`punto_venta = $${idx++}`);
+      params.push(parseInt(puntoVenta, 10) || 1);
+    }
+    if (notes !== undefined) {
+      fields.push(`notes = $${idx++}`);
+      params.push(notes);
+    }
+    if (orderRef !== undefined) {
+      fields.push(`order_ref = $${idx++}`);
+      params.push(orderRef);
+    }
+    if (cashCollected !== undefined) {
+      fields.push(`cash_collected = $${idx++}`);
+      params.push(parseFloat(cashCollected));
+    }
+    if (advancePayment !== undefined) {
+      fields.push(`advance_payment = $${idx++}`);
+      params.push(parseFloat(advancePayment));
+    }
+    if (isBudget !== undefined) {
+      fields.push(`is_budget = $${idx++}`);
+      params.push(Boolean(isBudget));
+    }
 
     if (fields.length === 0) {
       return res.status(400).json({ error: 'No hay campos a actualizar' });
     }
 
-    params.push(id);
-    const sql = `UPDATE sales SET ${fields.join(', ')} WHERE id = $${idx} OR ticket_number = $${idx} RETURNING *;`;
+    params.push(String(id));
+    const sql = `UPDATE sales SET ${fields.join(', ')} WHERE CAST(id AS TEXT) = $${idx} OR ticket_number = $${idx} OR client_request_id = $${idx} RETURNING *;`;
     const result = await query(sql, params);
 
     if (result.rowCount === 0) {
@@ -1668,7 +1839,7 @@ app.patch('/api/sales/:id', requireAuth, async (req, res) => {
     res.json({
       success: true,
       message: 'Comprobante comercial actualizado',
-      sale: result.rows[0]
+      sale: mapSaleRow(result.rows[0])
     });
   } catch (error) {
     console.error('❌ Error al actualizar venta:', error);
@@ -1686,7 +1857,7 @@ app.delete('/api/sales/:id', requireAdmin, async (req, res) => {
   }
 
   try {
-    await query('DELETE FROM sales WHERE id = $1 OR ticket_number = $1', [id]);
+    await query('DELETE FROM sales WHERE CAST(id AS TEXT) = $1 OR ticket_number = $1 OR client_request_id = $1', [String(id)]);
     res.json({ success: true, message: 'Venta eliminada' });
   } catch (error) {
     console.error('❌ Error al eliminar venta:', error);
@@ -1945,16 +2116,18 @@ app.get('/api/finances/monthly-balance', requireAuth, async (req, res) => {
   }
 
   try {
-    // 1. Total y desglose de Ventas del mes
+    // 1. Total y desglose de Ventas del mes (excluye presupuestos y usa efectivo real cobrado sin duplicar señas)
     const salesRes = await query(`
       SELECT 
-        COALESCE(SUM(total), 0) AS total_ventas,
-        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%efectivo%' THEN total ELSE 0 END), 0) AS ventas_efectivo,
-        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%transf%' OR LOWER(payment_method) LIKE '%banco%' OR LOWER(payment_method) LIKE '%mp%' OR LOWER(payment_method) LIKE '%mercado%' THEN total ELSE 0 END), 0) AS ventas_transferencia,
-        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%tarjet%' OR LOWER(payment_method) LIKE '%debito%' OR LOWER(payment_method) LIKE '%credito%' THEN total ELSE 0 END), 0) AS ventas_tarjeta,
+        COALESCE(SUM(COALESCE(cash_collected, GREATEST(0, total - COALESCE(advance_payment, 0)))), 0) AS total_ventas,
+        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%efectivo%' THEN COALESCE(cash_collected, GREATEST(0, total - COALESCE(advance_payment, 0))) ELSE 0 END), 0) AS ventas_efectivo,
+        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%transf%' OR LOWER(payment_method) LIKE '%banco%' OR LOWER(payment_method) LIKE '%mp%' OR LOWER(payment_method) LIKE '%mercado%' THEN COALESCE(cash_collected, GREATEST(0, total - COALESCE(advance_payment, 0))) ELSE 0 END), 0) AS ventas_transferencia,
+        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%tarjet%' OR LOWER(payment_method) LIKE '%debito%' OR LOWER(payment_method) LIKE '%credito%' THEN COALESCE(cash_collected, GREATEST(0, total - COALESCE(advance_payment, 0))) ELSE 0 END), 0) AS ventas_tarjeta,
         COUNT(*) AS count_ventas
       FROM sales
-      WHERE EXTRACT(MONTH FROM created_at) = $1 AND EXTRACT(YEAR FROM created_at) = $2;
+      WHERE COALESCE(is_budget, FALSE) = FALSE
+        AND LOWER(COALESCE(document_type, 'ticket_x')) <> 'presupuesto'
+        AND EXTRACT(MONTH FROM created_at) = $1 AND EXTRACT(YEAR FROM created_at) = $2;
     `, [month, year]);
     const salesRow = salesRes.rows[0] || {};
     const salesTotal = parseFloat(salesRow.total_ventas || 0);
@@ -2231,10 +2404,10 @@ const DEFAULT_BUSINESS_CONFIG = {
   business: {
     fantasyName: 'MONTEC',
     legalName: 'MONTEC SERVICIO TÉCNICO',
-    cuit: '20-38492019-4',
-    iibb: '20-38492019-4',
-    ivaCondition: 'Responsable Inscripto',
-    startActivityDate: '2020-01-15',
+    cuit: '',
+    iibb: '',
+    ivaCondition: 'Monotributo',
+    startActivityDate: '',
     address: 'Montes Carballo 943',
     city: 'Mar del Plata',
     state: 'Buenos Aires',
@@ -2258,13 +2431,13 @@ const DEFAULT_BUSINESS_CONFIG = {
     summaryShort: 'Lun a Vie 09:30 a 19:00 | Sáb 10:00 a 14:00'
   },
   afip: {
-    status: 'active', // 'active' | 'inactive' | 'pending'
-    certificateExpiration: '5/1/2028',
-    environment: 'produccion', // 'homologacion' | 'produccion'
-    cuit: '20-38492019-4',
+    status: 'inactive', // 'active' | 'inactive' | 'pending'
+    certificateExpiration: '',
+    environment: 'homologacion', // 'homologacion' | 'produccion'
+    cuit: '',
     puntoVenta: 1,
     tipoComprobanteDefault: '11',
-    claveFiscalCuit: '20-38492019-4',
+    claveFiscalCuit: '',
     claveFiscalPassword: '',
     lastTested: null
   },

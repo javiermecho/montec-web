@@ -44,10 +44,10 @@ export const DEFAULT_BUSINESS_CONFIG = {
     googleMapsUrl: 'https://maps.app.goo.gl/83JQkwGBdY3tLGtd7',
     latitude: -37.9578329,
     longitude: -57.5701852,
-    cuit: '20-38492019-4',
-    iibb: '20-38492019-4',
-    ivaCondition: 'Responsable Inscripto', // Monotributo | Responsable Inscripto | Exento
-    startActivityDate: '2020-01-15',
+    cuit: '',
+    iibb: '',
+    ivaCondition: 'Monotributo', // Monotributo | Responsable Inscripto | Exento
+    startActivityDate: '',
     address: 'Montes Carballo 943',
     city: 'Mar del Plata',
     state: 'Buenos Aires',
@@ -73,13 +73,13 @@ export const DEFAULT_BUSINESS_CONFIG = {
     summaryShort: 'Lun a Vie 09:30 a 19:00 | Sáb 10:00 a 14:00'
   },
   afip: {
-    status: 'active', // 'active' | 'inactive' | 'pending'
-    certificateExpiration: '5/1/2028',
-    environment: 'produccion', // 'homologacion' | 'produccion'
-    cuit: '20-38492019-4',
+    status: 'inactive', // 'active' | 'inactive' | 'pending'
+    certificateExpiration: '',
+    environment: 'homologacion', // 'homologacion' | 'produccion'
+    cuit: '',
     puntoVenta: 1,
     tipoComprobanteDefault: '11', // Factura C (11), Factura B (6), Factura A (1)
-    claveFiscalCuit: '20-38492019-4',
+    claveFiscalCuit: '',
     claveFiscalPassword: '',
     lastTested: null
   },
@@ -502,19 +502,32 @@ export function DataProvider({ children }) {
           console.warn('⚠️ No se pudo sincronizar inventario de PostgreSQL:', e);
         }
 
-        // 2.b Sincronizar Ventas y Comprobantes Comerciales desde PostgreSQL (solo autenticado)
+        // 2.b Sincronizar Ventas y Comprobantes Comerciales desde PostgreSQL (fuente única de verdad)
         if (api.getAuthToken()) {
         try {
           const remoteSales = await api.getVentas();
-          if (Array.isArray(remoteSales) && remoteSales.length > 0) {
+          if (Array.isArray(remoteSales)) {
             setSales(prev => {
-              const map = new Map();
-              prev.forEach(s => map.set(s.id || s.ticketNumber, s));
-              remoteSales.forEach(s => {
-                const key = s.id || s.ticketNumber;
-                map.set(key, { ...(map.get(key) || {}), ...s });
+              const normalizeTicket = (val) => String(val || '').trim().toUpperCase();
+              const remoteReqIds = new Set(remoteSales.map(s => s.clientRequestId).filter(Boolean));
+              const remoteTickets = new Set(
+                remoteSales.flatMap(s => [normalizeTicket(s.ticketNumber), normalizeTicket(s.documentNumber)]).filter(Boolean)
+              );
+
+              // Conservar de localStorage únicamente ventas pendientes de sincronizar que aún no estén en PostgreSQL
+              const pendingLocal = prev.filter(s => {
+                if (!s || !s.pendingSync) return false;
+                if (s.clientRequestId && remoteReqIds.has(s.clientRequestId)) return false;
+                const tkt = normalizeTicket(s.ticketNumber);
+                const doc = normalizeTicket(s.documentNumber);
+                if (tkt && remoteTickets.has(tkt)) return false;
+                if (doc && remoteTickets.has(doc)) return false;
+                return true;
               });
-              const merged = Array.from(map.values()).sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+
+              const merged = [...pendingLocal, ...remoteSales].sort(
+                (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+              );
               try {
                 localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(merged));
               } catch (e) {}
@@ -1016,12 +1029,16 @@ export function DataProvider({ children }) {
           const isDepositInvoiced = Boolean(savedOrder.isFacturada);
           const depositDocNum = savedOrder.facturaNumero || `#REC-SEÑA-${cleanNum || Date.now()}`;
 
+          const depositReqId = `deposit-${savedOrder.id || Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           const depositSale = {
             id: `sale-deposit-${savedOrder.id || Date.now()}`,
+            clientRequestId: depositReqId,
+            pendingSync: true,
             ticketNumber: depositDocNum,
             documentType: isDepositInvoiced ? 'factura_c' : 'recibo',
             documentNumber: depositDocNum,
             isDeposit: true,
+            isBudget: false,
             orderId: savedOrder.id,
             orderRef: savedOrder.orderNumber,
             client: savedOrder.customer,
@@ -1042,6 +1059,7 @@ export function DataProvider({ children }) {
             ],
             subtotal: depositAmount,
             total: depositAmount,
+            advancePayment: 0,
             cashCollected: depositAmount,
             paymentMethod: orderData.service?.paymentMethod || 'Efectivo',
             source: 'taller_deposit',
@@ -1060,6 +1078,7 @@ export function DataProvider({ children }) {
 
           try {
             api.createVenta({
+              clientRequestId: depositReqId,
               ticketNumber: depositDocNum,
               documentType: isDepositInvoiced ? 'factura_c' : 'recibo',
               documentNumber: depositDocNum,
@@ -1067,9 +1086,27 @@ export function DataProvider({ children }) {
               subtotal: depositAmount,
               discount: 0,
               total: depositAmount,
+              advancePayment: 0,
+              cashCollected: depositAmount,
+              isBudget: false,
+              orderRef: savedOrder.orderNumber,
               paymentMethod: orderData.service?.paymentMethod || 'Efectivo',
               customer: depositSale.customer,
               seller: 'Operador Mostrador (Ingreso Taller)'
+            }).then(res => {
+              if (res?.success && res.sale) {
+                setSales(prevSales => {
+                  const reconciled = prevSales.map(s =>
+                    (s.clientRequestId === depositReqId || s.id === depositSale.id)
+                      ? { ...res.sale, pendingSync: false }
+                      : s
+                  );
+                  try {
+                    localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(reconciled));
+                  } catch (e) {}
+                  return reconciled;
+                });
+              }
             }).catch(() => null);
           } catch (err) {}
         }
@@ -1987,27 +2024,74 @@ export function DataProvider({ children }) {
   const deleteAccessory = deleteProduct;
 
   // --- Operaciones de Ventas & Comprobantes Comerciales (POS / Administración) ---
-  const recordSale = (saleData) => {
-    const saleId = saleData.id || `sale-${Date.now()}`;
+  const normalizeDocType = (raw) => {
+    const clean = String(raw || 'ticket_x').trim().toLowerCase();
+    const map = {
+      factura_a: 'factura_a',
+      'factura a': 'factura_a',
+      factura_b: 'factura_b',
+      'factura b': 'factura_b',
+      factura_c: 'factura_c',
+      'factura c': 'factura_c',
+      remito: 'remito',
+      recibo: 'recibo',
+      presupuesto: 'presupuesto',
+      ticket_x: 'ticket_x',
+      ticket: 'ticket_x'
+    };
+    return map[clean] || clean || 'ticket_x';
+  };
+
+  const generateClientRequestId = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  };
+
+  const buildAndPersistSale = (saleData) => {
+    const clientRequestId = saleData.clientRequestId || generateClientRequestId();
+    const saleId = saleData.id || `sale-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const dateNow = new Date();
-    const docType = saleData.documentType || 'ticket_x';
+    const docType = normalizeDocType(saleData.documentType || 'ticket_x');
+    const isBudget = Boolean(saleData.isBudget || docType === 'presupuesto');
     const defaultPrefix = {
       factura_b: 'FAC-B',
       factura_a: 'FAC-A',
       factura_c: 'FAC-C',
       remito: 'REM',
       recibo: 'REC',
+      presupuesto: 'PRE',
       ticket_x: 'TCK'
     }[docType] || 'TCK';
 
     const ticketNumber = saleData.documentNumber || saleData.ticketNumber || `#${defaultPrefix}-${1000 + sales.length + 1}`;
+    const numericTotal = Number(saleData.total) || 0;
+    const numericAdvance = Number(saleData.advancePayment) || 0;
+    const numericCashCollected = isBudget
+      ? 0
+      : (saleData.cashCollected !== undefined && saleData.cashCollected !== null
+          ? Number(saleData.cashCollected)
+          : Math.max(0, numericTotal - numericAdvance));
+
+    const puntoVenta = parseInt(saleData.puntoVenta || businessConfig?.afip?.puntoVenta || 1, 10) || 1;
 
     const newSale = {
       id: saleId,
+      clientRequestId,
+      pendingSync: true,
       ticketNumber,
       documentType: docType,
       documentNumber: saleData.documentNumber || ticketNumber,
       documentStatus: saleData.documentStatus || 'emitido',
+      cae: saleData.cae || null,
+      caeVto: saleData.caeVto || null,
+      puntoVenta,
+      isBudget,
+      advancePayment: numericAdvance,
+      cashCollected: numericCashCollected,
+      balanceDue: Math.max(0, numericTotal - numericAdvance),
+      orderRef: saleData.orderRef || null,
       createdAt: saleData.createdAt || dateNow.toISOString(),
       formattedDate: dateNow.toLocaleString('es-AR'),
       items: saleData.items || [],
@@ -2015,13 +2099,15 @@ export function DataProvider({ children }) {
       discountType: saleData.discountType || 'none',
       discountValue: Number(saleData.discountValue) || 0,
       discountAmount: Number(saleData.discountAmount) || 0,
-      total: Number(saleData.total) || 0,
+      total: numericTotal,
       paymentMethod: saleData.paymentMethod || 'Efectivo',
       cashGiven: Number(saleData.cashGiven) || 0,
       changeDue: Number(saleData.changeDue) || 0,
       customer: {
         name: saleData.customer?.name?.trim() || 'Consumidor Final',
         phone: saleData.customer?.phone?.trim() || '',
+        email: saleData.customer?.email?.trim() || '',
+        address: saleData.customer?.address?.trim() || '',
         docType: saleData.customer?.docType || 'DNI',
         docNumber: saleData.customer?.docNumber || '',
         taxCondition: saleData.customer?.taxCondition || 'Consumidor Final'
@@ -2030,11 +2116,11 @@ export function DataProvider({ children }) {
       notes: saleData.notes || ''
     };
 
-    // 1. Descontar stock de cada producto vendido localmente
-    if (Array.isArray(saleData.items) && saleData.items.length > 0) {
+    // 1. Descontar stock de cada producto vendido localmente (solo si no es presupuesto/recibo y no fue ya descontado)
+    if (!saleData.skipLocalStockUpdate && !isBudget && docType !== 'recibo' && Array.isArray(saleData.items) && saleData.items.length > 0) {
       setInventory(prev => {
         return prev.map(prod => {
-          const soldItem = saleData.items.find(it => it.id === prod.id || it.sku === prod.sku);
+          const soldItem = saleData.items.find(it => !it.isService && (it.productId === prod.id || it.id === prod.id || (it.sku && it.sku === prod.sku)));
           if (soldItem) {
             const qty = Number(soldItem.quantity) || 1;
             return {
@@ -2047,14 +2133,33 @@ export function DataProvider({ children }) {
       });
     }
 
-    // 2. Registrar venta en el historial local y en padrón de clientes
-    setSales(prev => [newSale, ...prev]);
+    // 2. Registrar venta en el historial local (evitando duplicados por clientRequestId) y en padrón de clientes
+    setSales(prev => {
+      if (prev.some(s => s.clientRequestId && s.clientRequestId === clientRequestId)) {
+        return prev;
+      }
+      const updated = [newSale, ...prev];
+      try {
+        localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(updated));
+      } catch (e) {}
+      return updated;
+    });
     saveClientToPadron(newSale.customer);
 
-    // 3. Sincronizar venta y descuento atómico de stock en PostgreSQL (Railway)
-    api.createVenta({
+    // 3. Sincronizar venta en PostgreSQL y reconciliar el registro temporal con el registro oficial de BD
+    const persistPromise = api.createVenta({
+      clientRequestId: newSale.clientRequestId,
+      ticketNumber: newSale.ticketNumber,
       documentType: newSale.documentType,
       documentNumber: newSale.documentNumber,
+      cae: newSale.cae,
+      caeVto: newSale.caeVto,
+      puntoVenta: newSale.puntoVenta,
+      isBudget: newSale.isBudget,
+      advancePayment: newSale.advancePayment,
+      cashCollected: newSale.cashCollected,
+      orderRef: newSale.orderRef,
+      notes: newSale.notes,
       items: newSale.items,
       subtotal: newSale.subtotal,
       discount: newSale.discountAmount,
@@ -2062,11 +2167,37 @@ export function DataProvider({ children }) {
       paymentMethod: newSale.paymentMethod,
       customer: newSale.customer,
       seller: newSale.seller
+    }).then(res => {
+      if (res?.success && res.sale) {
+        const syncedSale = { ...res.sale, pendingSync: false };
+        setSales(prev => {
+          const replaced = prev.map(s =>
+            (s.clientRequestId === clientRequestId || s.id === saleId) ? syncedSale : s
+          );
+          try {
+            localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(replaced));
+          } catch (e) {}
+          return replaced;
+        });
+        return syncedSale;
+      }
+      return newSale;
     }).catch(e => {
       console.warn('⚠️ No se pudo registrar venta en PostgreSQL:', e.message);
+      return newSale;
     });
 
+    return { newSale, persistPromise };
+  };
+
+  const recordSale = (saleData) => {
+    const { newSale } = buildAndPersistSale(saleData);
     return newSale;
+  };
+
+  const recordSaleAsync = async (saleData) => {
+    const { persistPromise } = buildAndPersistSale(saleData);
+    return await persistPromise;
   };
 
   const updateSale = (saleId, updatedFields) => {
@@ -2108,7 +2239,7 @@ export function DataProvider({ children }) {
   };
 
   // --- Operación de Entrega Unificada (Reparación + Venta de Accesorios) ---
-  const recordUnifiedDelivery = (deliveryData) => {
+  const recordUnifiedDelivery = async (deliveryData) => {
     const {
       orderId,
       orderNumber,
@@ -2214,10 +2345,12 @@ export function DataProvider({ children }) {
       return updated;
     });
 
-    // 1.b Sincronizar estado 'delivered' y pago en PostgreSQL (Railway)
+    // 1.b Sincronizar estado 'delivered', facturación y pago en PostgreSQL de forma SECUENCIAL (sin race conditions)
+    const targetOrderKey = orderId || orderNumber;
+    let serverSynced = false;
     try {
       const resText = deliveryData.repairResolution === 'ready' ? 'Reparado OK' : 'Sin Reparación / Devolución';
-      api.updateOrdenEstado(orderId, {
+      const statusRes = await api.updateOrdenEstado(targetOrderKey, {
         status: 'delivered',
         technicalReport: `Entrega realizada: ${resText}. Saldo: $${balancePaid}. Vía ${paymentLabel}${deliveryData.isFacturada ? ` (Factura: ${deliveryData.facturaNumero || 'Emitida'})` : ''}`,
         operator: 'Mostrador Montec',
@@ -2225,15 +2358,18 @@ export function DataProvider({ children }) {
         isRepaired: deliveryData.isRepaired !== undefined ? deliveryData.isRepaired : true,
         isFacturada: deliveryData.isFacturada !== undefined ? Boolean(deliveryData.isFacturada) : undefined,
         facturaNumero: deliveryData.facturaNumero || undefined,
+        deliveredAt,
         partCost: deliveryData.partCost !== undefined ? Number(deliveryData.partCost) : undefined,
         partSupplier: deliveryData.partSupplier || undefined,
         partName: deliveryData.partName || undefined
-      }).catch(err => console.warn('⚠️ No se pudo sincronizar estado de entrega a PostgreSQL:', err.message));
+      });
+      serverSynced = Boolean(statusRes?.success);
 
       if (balancePaid > 0) {
-        api.updateOrdenPago(orderId, {
+        await api.updateOrdenPago(targetOrderKey, {
           amount: balancePaid,
           method: paymentLabel,
+          isFinalPayment: true,
           note: `Cobro final en mostrador (${resText})`
         }).catch(err => console.warn('⚠️ No se pudo sincronizar pago a PostgreSQL:', err.message));
       }
@@ -2291,15 +2427,20 @@ export function DataProvider({ children }) {
       }
 
       const saleId = `sale-delivery-${Date.now()}`;
+      const deliveryReqId = generateClientRequestId();
       const cleanOrderNum = (orderNumber || '').replace(/[^0-9]/g, '');
       const ticketNum = `#TCK-ENT-${cleanOrderNum || (1000 + sales.length + 1)}`;
       const subtotalCalc = balancePaid + accessoriesTotal;
 
       const newSale = {
         id: saleId,
+        clientRequestId: deliveryReqId,
+        pendingSync: true,
         ticketNumber: ticketNum,
         documentType: 'ticket_x',
         documentNumber: ticketNum,
+        isBudget: false,
+        advancePayment: 0,
         createdAt: deliveredAt,
         formattedDate: new Date(deliveredAt).toLocaleString('es-AR'),
         items: saleItems,
@@ -2328,12 +2469,17 @@ export function DataProvider({ children }) {
         return updatedSales;
       });
 
-      // Sincronizar venta comercial en PostgreSQL (Railway)
+      // Sincronizar venta comercial en PostgreSQL (Railway) y reconciliar ID real
       try {
         api.createVenta({
+          clientRequestId: deliveryReqId,
           ticketNumber: ticketNum,
           documentType: 'ticket_x',
           documentNumber: ticketNum,
+          isBudget: false,
+          advancePayment: 0,
+          cashCollected: totalAmount,
+          orderRef: orderNumber,
           items: saleItems,
           subtotal: subtotalCalc,
           discount: discount,
@@ -2341,6 +2487,20 @@ export function DataProvider({ children }) {
           paymentMethod: paymentLabel,
           customer: { name: clientName, phone: clientPhone },
           seller: 'Mostrador Montec (Entrega Taller)'
+        }).then(res => {
+          if (res?.success && res.sale) {
+            setSales(prev => {
+              const reconciled = prev.map(s =>
+                (s.clientRequestId === deliveryReqId || s.id === saleId)
+                  ? { ...res.sale, pendingSync: false }
+                  : s
+              );
+              try {
+                localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(reconciled));
+              } catch (e) {}
+              return reconciled;
+            });
+          }
         }).catch(err => console.warn('⚠️ No se pudo sincronizar venta de entrega con PostgreSQL:', err.message));
       } catch (err) {}
 
@@ -3231,6 +3391,7 @@ export function DataProvider({ children }) {
       deleteProduct,
       sales,
       recordSale,
+      recordSaleAsync,
       updateSale,
       recordUnifiedDelivery,
       deleteSale,

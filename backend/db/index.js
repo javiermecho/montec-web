@@ -130,9 +130,18 @@ export const initDatabaseSchema = async () => {
 
     CREATE TABLE IF NOT EXISTS sales (
         id SERIAL PRIMARY KEY,
-        ticket_number VARCHAR(30) UNIQUE NOT NULL,
+        client_request_id VARCHAR(80) UNIQUE,
+        ticket_number VARCHAR(60) UNIQUE NOT NULL,
         document_type VARCHAR(50) DEFAULT 'ticket_x',
         document_number VARCHAR(60),
+        cae VARCHAR(40),
+        cae_vto VARCHAR(30),
+        punto_venta INTEGER DEFAULT 1,
+        is_budget BOOLEAN DEFAULT FALSE,
+        advance_payment NUMERIC(12, 2) DEFAULT 0,
+        cash_collected NUMERIC(12, 2),
+        order_ref VARCHAR(60),
+        notes TEXT DEFAULT '',
         items JSONB NOT NULL,
         subtotal NUMERIC(12, 2) NOT NULL,
         discount NUMERIC(12, 2) DEFAULT 0,
@@ -145,11 +154,22 @@ export const initDatabaseSchema = async () => {
 
     ALTER TABLE sales ADD COLUMN IF NOT EXISTS document_type VARCHAR(50) DEFAULT 'ticket_x';
     ALTER TABLE sales ADD COLUMN IF NOT EXISTS document_number VARCHAR(60);
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS client_request_id VARCHAR(80);
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS cae VARCHAR(40);
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS cae_vto VARCHAR(30);
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS punto_venta INTEGER DEFAULT 1;
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS is_budget BOOLEAN DEFAULT FALSE;
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS advance_payment NUMERIC(12, 2) DEFAULT 0;
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS cash_collected NUMERIC(12, 2);
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS order_ref VARCHAR(60);
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT '';
 
     CREATE INDEX IF NOT EXISTS idx_repair_orders_number ON repair_orders(order_number);
     CREATE INDEX IF NOT EXISTS idx_repair_orders_status ON repair_orders(status);
     CREATE INDEX IF NOT EXISTS idx_inventory_sku ON inventory(sku);
     CREATE INDEX IF NOT EXISTS idx_sales_ticket ON sales(ticket_number);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_client_request_id ON sales(client_request_id) WHERE client_request_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_sales_order_ref ON sales(order_ref) WHERE order_ref IS NOT NULL;
 
     -- Tabla de configuraciones y backup (modelos, precios de reparación, fallas, márgenes)
     CREATE TABLE IF NOT EXISTS app_settings (

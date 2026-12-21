@@ -181,12 +181,22 @@ export default function DailySalesTab() {
     };
 
     filteredSales.forEach(s => {
+      const docType = String(s.documentType || 'ticket_x').toLowerCase();
+      const isBudget = Boolean(s.isBudget || docType === 'presupuesto');
+
+      // Presupuestos no afectan la caja diaria
+      if (isBudget) return;
+
       // Dinero efectivamente ingresado en caja (evita duplicar la seña si la factura es por el total)
-      const actualCash = Number(s.cashCollected !== undefined ? s.cashCollected : s.total) || 0;
       const billedTotal = Number(s.total) || 0;
+      const advancePaid = Number(s.advancePayment) || 0;
+      const actualCash = Number(
+        s.cashCollected !== undefined && s.cashCollected !== null
+          ? s.cashCollected
+          : Math.max(0, billedTotal - advancePaid)
+      ) || 0;
       totalRevenue += actualCash;
 
-      const docType = s.documentType || 'ticket_x';
       if (['factura_a', 'factura_b', 'factura_c'].includes(docType)) {
         facturasTotal += billedTotal;
         facturasCount++;

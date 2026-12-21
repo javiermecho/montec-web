@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { 
   Printer, 
@@ -69,7 +70,8 @@ export const AFIP_DOCUMENT_TYPES = {
 };
 
 /**
- * Generador de payload y URL oficial de Código QR de AFIP según RG 4892/2020
+ * Generador de payload y URL oficial de Código QR de AFIP según RG 4892/2020.
+ * Solo genera URL cuando existen CUIT emisor y CAE reales (sin fallbacks ficticios).
  */
 export function buildAfipQrUrl({
   cuitEmisor,
@@ -80,9 +82,15 @@ export function buildAfipQrUrl({
   fecha = new Date(),
   tipoDocReceptor = 99,
   nroDocReceptor = 0,
-  cae = '74123849102938'
+  cae = ''
 }) {
-  const cleanCuitEmisor = parseInt(String(cuitEmisor || '20384920194').replace(/[^0-9]/g, ''), 10) || 20384920194;
+  const cleanCuitStr = String(cuitEmisor || '').replace(/[^0-9]/g, '');
+  const cleanCaeStr = String(cae || '').replace(/[^0-9]/g, '');
+  if (cleanCuitStr.length !== 11 || cleanCaeStr.length < 14) {
+    return { qrPayload: null, qrUrl: null };
+  }
+
+  const cleanCuitEmisor = parseInt(cleanCuitStr, 10);
   const cleanNroDoc = parseInt(String(nroDocReceptor || '0').replace(/[^0-9]/g, ''), 10) || 0;
   
   let fechaIso = '';
@@ -106,7 +114,7 @@ export function buildAfipQrUrl({
     tipoDocRec: cleanNroDoc > 0 ? (cleanNroDoc > 99999999 ? 80 : 96) : 99,
     nroDocRec: cleanNroDoc,
     tipoCodAut: 'E',
-    codAut: parseInt(String(cae).replace(/[^0-9]/g, '').slice(0, 14), 10) || 74123849102938
+    codAut: parseInt(cleanCaeStr.slice(0, 14), 10)
   };
 
   try {
@@ -120,7 +128,7 @@ export function buildAfipQrUrl({
     console.error('Error al generar QR AFIP:', err);
     return {
       qrPayload,
-      qrUrl: 'https://www.afip.gob.ar/fe/qr/'
+      qrUrl: null
     };
   }
 }
@@ -130,36 +138,61 @@ export default function OfficialFiscalInvoice({
   businessConfig, 
   onClose, 
   onNewSale,
-  initialViewMode = 'a4' 
+  initialViewMode = 'a4',
+  autoPrint = false
 }) {
   const [viewMode, setViewMode] = useState(initialViewMode); // 'a4' | 'ticket'
   const [copiedCae, setCopiedCae] = useState(false);
+  const autoPrintedRef = useRef(false);
+
+  // Disparar impresión segura una vez que el DOM y fuentes/SVG hayan pintado completamente
+  const triggerSafePrint = () => {
+    const run = () => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          window.print();
+        });
+      });
+    };
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(run).catch(run);
+    } else {
+      run();
+    }
+  };
+
+  useEffect(() => {
+    if (autoPrint && voucher && !autoPrintedRef.current) {
+      autoPrintedRef.current = true;
+      triggerSafePrint();
+    }
+  }, [autoPrint, voucher]);
 
   if (!voucher) return null;
 
-  const rawDocType = (voucher.documentType || 'FACTURA_B').toUpperCase();
-  const docMeta = AFIP_DOCUMENT_TYPES[rawDocType] || AFIP_DOCUMENT_TYPES.FACTURA_B;
+  const rawDocType = String(voucher.documentType || 'TICKET_X').toUpperCase();
+  const docMeta = AFIP_DOCUMENT_TYPES[rawDocType] || AFIP_DOCUMENT_TYPES.TICKET_X;
   const isFiscal = rawDocType.startsWith('FACTURA');
 
-  // Datos de la empresa emisora
+  // Datos de la empresa emisora (sin CUIT ni fechas inventadas)
   const business = businessConfig?.business || {};
   const afip = businessConfig?.afip || {};
   const contact = businessConfig?.contact || {};
 
   const fantasyName = business.fantasyName || 'MONTEC';
   const legalName = business.legalName || 'MONTEC SERVICIO TÉCNICO';
-  const cuitEmisor = business.cuit || '20-38492019-4';
-  const iibb = business.iibb || '20-38492019-4';
+  const cuitEmisor = business.cuit || afip.cuit || '';
+  const iibb = business.iibb || '';
   const address = business.address || 'Montes Carballo 943';
   const city = business.city || 'Mar del Plata';
   const state = business.state || 'Buenos Aires';
-  const ivaCondition = business.ivaCondition || 'Responsable Inscripto';
+  const ivaCondition = business.ivaCondition || 'Sin configurar';
   const startActivityDate = business.startActivityDate 
     ? new Date(business.startActivityDate).toLocaleDateString('es-AR')
-    : '15/01/2020';
+    : '—';
 
   // Punto de venta y número de comprobante
-  const puntoVentaNum = parseInt(afip.puntoVenta || 1, 10);
+  const puntoVentaNum = parseInt(voucher.puntoVenta || afip.puntoVenta || 1, 10) || 1;
   const ptoVtaStr = String(puntoVentaNum).padStart(5, '0');
 
   // Extraer número de comprobante o generar secuencial
@@ -184,16 +217,10 @@ export default function OfficialFiscalInvoice({
     minute: '2-digit'
   });
 
-  // Fecha vencimiento CAE (10 días después de emisión según estándar AFIP)
-  const caeVtoDateObj = new Date(emissionDateObj.getTime() + 10 * 24 * 60 * 60 * 1000);
-  const caeVtoStr = voucher.caeVto || caeVtoDateObj.toLocaleDateString('es-AR');
-
-  // Generar CAE simulado si no vino provisto por un Web Service oficial de AFIP
-  const isSimulatedCae = !voucher.cae;
-  const caeNumber = voucher.cae || (() => {
-    const seed = `${cleanNum(cuitEmisor).slice(-4)}${ptoVtaStr}${nroCmpStr.slice(-4)}`;
-    return `74${seed.padEnd(12, '8')}`.slice(0, 14);
-  })();
+  // CAE real únicamente (nunca inventar CAE en frontend)
+  const hasRealCae = Boolean(voucher.cae && String(voucher.cae).replace(/[^0-9]/g, '').length >= 14);
+  const caeNumber = hasRealCae ? String(voucher.cae).trim() : null;
+  const caeVtoStr = hasRealCae ? (voucher.caeVto || '—') : null;
 
   function cleanNum(val) {
     return String(val || '').replace(/[^0-9]/g, '');
@@ -208,44 +235,96 @@ export default function OfficialFiscalInvoice({
   const customerAddress = customer.address || 'Mar del Plata';
   const paymentMethod = voucher.paymentMethod || 'Efectivo';
 
-  // Cálculos de IVA y Netos
+  // Cálculos de IVA y Netos por alícuota de cada ítem (sin dividir rígidamente por 1.21)
   const total = parseFloat(voucher.total || 0);
   const subtotal = parseFloat(voucher.subtotal || total);
   const discountAmount = parseFloat(voucher.discountAmount || 0);
+  const advancePayment = parseFloat(voucher.advancePayment || 0);
+  const cashCollected = voucher.cashCollected !== undefined && voucher.cashCollected !== null
+    ? parseFloat(voucher.cashCollected)
+    : Math.max(0, total - advancePayment);
 
-  // Discriminación impositiva para Factura A
-  const netoGravado = docMeta.discriminatesIva 
-    ? Math.round((total / 1.21) * 100) / 100 
-    : subtotal;
-  const iva21 = docMeta.discriminatesIva 
-    ? Math.round((total - netoGravado) * 100) / 100 
-    : 0;
+  const ivaBreakdown = (() => {
+    if (!docMeta.discriminatesIva) {
+      return { netoGravado: subtotal, netoExento: 0, totalIva: 0, byRate: [] };
+    }
+    const itemsArr = Array.isArray(voucher.items) ? voucher.items : [];
+    const rateMap = new Map();
+    let netoGrav = 0;
+    let netoEx = 0;
+    let ivaSum = 0;
 
-  // Código QR oficial de AFIP
-  const { qrUrl } = buildAfipQrUrl({
-    cuitEmisor: cuitEmisor,
-    puntoVenta: puntoVentaNum,
-    tipoComprobante: docMeta.afipCode,
-    numeroComprobante: rawNumber,
-    importeTotal: total,
-    fecha: emissionDateObj,
-    tipoDocReceptor: customerDocType === 'CUIT' ? 80 : 96,
-    nroDocReceptor: customerDocNumber,
-    cae: caeNumber
-  });
+    if (itemsArr.length > 0) {
+      itemsArr.forEach(item => {
+        const qty = Number(item.quantity) || 1;
+        const price = Number(item.price) || 0;
+        const disc = Number(item.discountPercent) || 0;
+        const lineNet = qty * price * (1 - disc / 100);
+        const rate = item.ivaPercent !== undefined && item.ivaPercent !== null ? Number(item.ivaPercent) : 21;
+        if (rate <= 0) {
+          netoEx += lineNet;
+        } else {
+          const lineIva = lineNet * (rate / 100);
+          netoGrav += lineNet;
+          ivaSum += lineIva;
+          rateMap.set(rate, (rateMap.get(rate) || 0) + lineIva);
+        }
+      });
+    } else {
+      netoGrav = Math.round((total / 1.21) * 100) / 100;
+      ivaSum = Math.round((total - netoGrav) * 100) / 100;
+      rateMap.set(21, ivaSum);
+    }
+
+    const byRate = Array.from(rateMap.entries())
+      .sort((a, b) => b[0] - a[0])
+      .map(([rate, amount]) => ({ rate, amount: Math.round(amount * 100) / 100 }));
+
+    return {
+      netoGravado: Math.round(netoGrav * 100) / 100,
+      netoExento: Math.round(netoEx * 100) / 100,
+      totalIva: Math.round(ivaSum * 100) / 100,
+      byRate
+    };
+  })();
+
+  // Código QR oficial de AFIP (solo si existe CAE real y CUIT real)
+  const { qrUrl } = isFiscal && hasRealCae
+    ? buildAfipQrUrl({
+        cuitEmisor,
+        puntoVenta: puntoVentaNum,
+        tipoComprobante: docMeta.afipCode,
+        numeroComprobante: rawNumber,
+        importeTotal: total,
+        fecha: emissionDateObj,
+        tipoDocReceptor: customerDocType === 'CUIT' ? 80 : 96,
+        nroDocReceptor: customerDocNumber,
+        cae: caeNumber
+      })
+    : { qrUrl: null };
 
   const handleCopyCae = () => {
+    if (!caeNumber) return;
     navigator.clipboard.writeText(caeNumber);
     setCopiedCae(true);
     setTimeout(() => setCopiedCae(false), 2500);
   };
 
   const handlePrint = () => {
-    window.print();
+    triggerSafePrint();
   };
 
-  return (
-    <div id="printable-fiscal-invoice" className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto print:p-0 print:bg-white print:static print:inset-auto print:block">
+  const dynamicPageStyle = viewMode === 'ticket'
+    ? '@media print { @page { size: 80mm auto; margin: 2mm; } }'
+    : '@media print { @page { size: A4 portrait; margin: 8mm 10mm; } }';
+
+  const modalContent = (
+    <div
+      id="printable-fiscal-invoice"
+      data-print-mode={viewMode}
+      className="fixed inset-0 z-[9999] bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto print:p-0 print:bg-white print:static print:inset-auto print:block"
+    >
+      <style>{dynamicPageStyle}</style>
       
       {/* CONTENEDOR PRINCIPAL */}
       <div className="w-full max-w-4xl bg-white text-slate-900 rounded-2xl shadow-2xl overflow-hidden border border-slate-300 my-auto print:border-none print:shadow-none print:w-full print:max-w-none print:rounded-none">
@@ -260,14 +339,20 @@ export default function OfficialFiscalInvoice({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold tracking-tight">Comprobante Fiscal Electrónico</h3>
-                {isSimulatedCae ? (
-                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                    MODO SIMULACIÓN (SIN VALIDEZ FISCAL)
-                  </span>
-                ) : (
+                <h3 className="text-sm font-bold tracking-tight">
+                  {isFiscal ? 'Comprobante Fiscal Electrónico' : 'Comprobante Comercial'}
+                </h3>
+                {isFiscal && hasRealCae ? (
                   <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                     ARCA / AFIP OFICIAL
+                  </span>
+                ) : isFiscal ? (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    SIN CAE (PENDIENTE ARCA)
+                  </span>
+                ) : (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-slate-700 text-slate-200 border border-slate-600">
+                    NO FISCAL
                   </span>
                 )}
               </div>
@@ -321,7 +406,7 @@ export default function OfficialFiscalInvoice({
                   `¡Hola ${customerName}! 👋 Te enviamos tu ${docMeta.label} N° ${fullDocNumber} de *${fantasyName}*:\n\n` +
                   `📄 *Comprobante:* ${fullDocNumber}\n` +
                   `💰 *Total:* $${total.toLocaleString('es-AR')}\n` +
-                  `🛡️ *CAE:* ${caeNumber} (Vto: ${caeVtoStr})\n` +
+                  (hasRealCae ? `🛡️ *CAE:* ${caeNumber} (Vto: ${caeVtoStr})\n` : '') +
                   `📍 ${address}, ${city}\n\n` +
                   `¡Muchas gracias por tu compra!`
                 )}`}
@@ -425,8 +510,8 @@ export default function OfficialFiscalInvoice({
                   </div>
 
                   <div className="mt-4 pt-2 border-t border-slate-200 text-[11px] space-y-0.5 text-slate-700">
-                    <div><strong>CUIT:</strong> <span className="font-mono">{cuitEmisor}</span></div>
-                    <div><strong>Ingresos Brutos:</strong> <span className="font-mono">{iibb}</span></div>
+                    <div><strong>CUIT:</strong> <span className="font-mono">{cuitEmisor || 'Sin configurar'}</span></div>
+                    <div><strong>Ingresos Brutos:</strong> <span className="font-mono">{iibb || '—'}</span></div>
                     <div><strong>Fecha de Inicio de Actividades:</strong> {startActivityDate}</div>
                   </div>
                 </div>
@@ -441,7 +526,7 @@ export default function OfficialFiscalInvoice({
                   <strong>Hasta:</strong> {emissionDateStr}
                 </div>
                 <div>
-                  <strong>Fecha de Vto. para el pago:</strong> {caeVtoStr}
+                  <strong>Fecha de Vto. para el pago:</strong> {caeVtoStr || emissionDateStr}
                 </div>
               </div>
 
@@ -557,12 +642,20 @@ export default function OfficialFiscalInvoice({
                     <>
                       <div className="flex justify-between text-slate-700">
                         <span>Importe Neto Gravado:</span>
-                        <span className="font-mono font-bold">${netoGravado.toLocaleString('es-AR')}</span>
+                        <span className="font-mono font-bold">${ivaBreakdown.netoGravado.toLocaleString('es-AR')}</span>
                       </div>
-                      <div className="flex justify-between text-slate-700">
-                        <span>IVA 21%:</span>
-                        <span className="font-mono font-bold">${iva21.toLocaleString('es-AR')}</span>
-                      </div>
+                      {ivaBreakdown.netoExento > 0 && (
+                        <div className="flex justify-between text-slate-700">
+                          <span>Importe Exento / No Gravado:</span>
+                          <span className="font-mono font-bold">${ivaBreakdown.netoExento.toLocaleString('es-AR')}</span>
+                        </div>
+                      )}
+                      {ivaBreakdown.byRate.map(({ rate, amount }) => (
+                        <div key={rate} className="flex justify-between text-slate-700">
+                          <span>IVA {rate}%:</span>
+                          <span className="font-mono font-bold">${amount.toLocaleString('es-AR')}</span>
+                        </div>
+                      ))}
                     </>
                   ) : (
                     <>
@@ -583,66 +676,92 @@ export default function OfficialFiscalInvoice({
                     <span>IMPORTE TOTAL:</span>
                     <span className="font-mono">${total.toLocaleString('es-AR')}</span>
                   </div>
+
+                  {advancePayment > 0 && (
+                    <div className="pt-1.5 border-t border-slate-300 space-y-1 text-[11px]">
+                      <div className="flex justify-between text-slate-600">
+                        <span>Seña / Anticipo imputado:</span>
+                        <span className="font-mono font-semibold">-${advancePayment.toLocaleString('es-AR')}</span>
+                      </div>
+                      <div className="flex justify-between text-emerald-700 font-bold">
+                        <span>Saldo abonado en este acto:</span>
+                        <span className="font-mono">${cashCollected.toLocaleString('es-AR')}</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* PIE FISCAL OFICIAL OBLIGATORIO DE ARCA / AFIP */}
+              {/* PIE FISCAL OFICIAL OBLIGATORIO DE ARCA / AFIP (solo si tiene CAE real) */}
               <div className="border-t-2 border-slate-900 p-4 bg-white flex flex-col sm:flex-row items-center justify-between gap-4">
-                
-                {/* CÓDIGO QR REGLAMENTARIO DE AFIP (RG 4892) */}
-                <div className="flex items-center gap-4">
-                  <div className="p-1.5 bg-white border border-slate-300 rounded-md shrink-0 shadow-2xs">
-                    <QRCodeSVG 
-                      value={qrUrl} 
-                      size={92} 
-                      level="M" 
-                      includeMargin={false}
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <div className="px-2 py-0.5 rounded bg-blue-900 text-white font-black text-[11px] tracking-wider font-heading">
-                        ARCA
+                {isFiscal && hasRealCae && qrUrl ? (
+                  <>
+                    {/* CÓDIGO QR REGLAMENTARIO DE AFIP (RG 4892) */}
+                    <div className="flex items-center gap-4">
+                      <div className="p-1.5 bg-white border border-slate-300 rounded-md shrink-0 shadow-2xs">
+                        <QRCodeSVG 
+                          value={qrUrl} 
+                          size={92} 
+                          level="M" 
+                          includeMargin={false}
+                        />
                       </div>
-                      <span className="text-[11px] font-bold text-slate-800">
-                        Comprobante Autorizado
-                      </span>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <div className="px-2 py-0.5 rounded bg-blue-900 text-white font-black text-[11px] tracking-wider font-heading">
+                            ARCA
+                          </div>
+                          <span className="text-[11px] font-bold text-slate-800">
+                            Comprobante Autorizado
+                          </span>
+                        </div>
+                        <p className="text-[9px] text-slate-500 max-w-xs leading-tight">
+                          Esta Administración Federal no se responsabiliza por los datos ingresados en el detalle de la operación.
+                        </p>
+                        <p className="text-[9px] text-slate-400 font-mono">
+                          Resolución General AFIP N° 4291/2018 y 4892/2020
+                        </p>
+                      </div>
                     </div>
-                    <p className="text-[9px] text-slate-500 max-w-xs leading-tight">
-                      Esta Administración Federal no se responsabiliza por los datos ingresados en el detalle de la operación.
-                    </p>
-                    <p className="text-[9px] text-slate-400 font-mono">
-                      Resolución General AFIP N° 4291/2018 y 4892/2020
-                    </p>
-                  </div>
-                </div>
 
-                {/* BLOQUE DE CAE Y FECHA DE VENCIMIENTO */}
-                <div className="text-right space-y-1 text-xs sm:border-l sm:border-slate-200 sm:pl-6">
-                  <div className="flex items-center justify-end gap-2">
-                    <span className="font-bold text-slate-900">CAE N°:</span>
-                    <span className="font-mono font-black text-sm tracking-wider text-slate-950">
-                      {caeNumber}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCopyCae}
-                      className="p-1 text-slate-400 hover:text-slate-800 print:hidden cursor-pointer"
-                      title="Copiar CAE"
-                    >
-                      {copiedCae ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    </button>
+                    {/* BLOQUE DE CAE Y FECHA DE VENCIMIENTO */}
+                    <div className="text-right space-y-1 text-xs sm:border-l sm:border-slate-200 sm:pl-6">
+                      <div className="flex items-center justify-end gap-2">
+                        <span className="font-bold text-slate-900">CAE N°:</span>
+                        <span className="font-mono font-black text-sm tracking-wider text-slate-950">
+                          {caeNumber}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleCopyCae}
+                          className="p-1 text-slate-400 hover:text-slate-800 print:hidden cursor-pointer"
+                          title="Copiar CAE"
+                        >
+                          {copiedCae ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                      <div>
+                        <span className="font-bold text-slate-700">Fecha de Vto. de CAE:</span>{' '}
+                        <span className="font-mono font-bold text-slate-900">{caeVtoStr}</span>
+                      </div>
+                      <div className="text-[10px] text-slate-500 font-mono">
+                        Pág. 1 / 1
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="w-full text-center py-2 space-y-1">
+                    <p className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+                      {isFiscal
+                        ? 'DOCUMENTO NO VÁLIDO COMO FACTURA — PENDIENTE DE AUTORIZACIÓN ARCA (SIN CAE)'
+                        : 'COMPROBANTE INTERNO NO FISCAL — NO VÁLIDO COMO FACTURA'}
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      {fantasyName} • {address}, {city} • ¡Muchas gracias por su confianza!
+                    </p>
                   </div>
-                  <div>
-                    <span className="font-bold text-slate-700">Fecha de Vto. de CAE:</span>{' '}
-                    <span className="font-mono font-bold text-slate-900">{caeVtoStr}</span>
-                  </div>
-                  <div className="text-[10px] text-slate-500 font-mono">
-                    Pág. 1 / 1
-                  </div>
-                </div>
-
+                )}
               </div>
 
             </div>
@@ -650,35 +769,37 @@ export default function OfficialFiscalInvoice({
           </div>
         ) : (
           /* ================================================================ */
-          /* VISTA 2: FORMATO TICKET TÉRMICO 80MM (CON QR FISCAL DE AFIP)     */
+          /* VISTA 2: FORMATO TICKET TÉRMICO 80MM                             */
           /* ================================================================ */
           <div className="p-6 bg-slate-100 flex justify-center print:p-0 print:bg-white">
-            <div className="w-full max-w-sm bg-white p-5 shadow-lg border border-slate-300 font-mono text-xs text-slate-900 space-y-3 leading-snug print:shadow-none print:border-none print:max-w-full">
+            <div className="ticket-80mm-sheet w-full max-w-[302px] bg-white p-4 shadow-lg border border-slate-300 font-mono text-[11px] text-slate-900 space-y-2.5 leading-snug print:shadow-none print:border-none print:p-0 print:w-[76mm] print:max-w-[76mm]">
               
               {/* MEMBRETE TICKET */}
-              <div className="text-center pb-3 border-b border-dashed border-slate-400 space-y-1">
-                <h2 className="text-lg font-black tracking-tight uppercase font-sans">
+              <div className="text-center pb-2.5 border-b border-dashed border-slate-400 space-y-0.5">
+                <h2 className="text-base font-black tracking-tight uppercase font-sans">
                   {fantasyName}
                 </h2>
-                <p className="text-[11px] font-bold text-slate-800">
+                <p className="text-[10px] font-bold text-slate-800">
                   {legalName}
                 </p>
                 <p className="text-[10px] text-slate-600">
                   {address} • {city} ({state})
                 </p>
+                {cuitEmisor && (
+                  <p className="text-[10px] text-slate-600">
+                    CUIT: {cuitEmisor}{iibb ? ` • IIBB: ${iibb}` : ''}
+                  </p>
+                )}
                 <p className="text-[10px] text-slate-600">
-                  CUIT: {cuitEmisor} • IIBB: {iibb}
+                  IVA: {ivaCondition}{startActivityDate !== '—' ? ` • Inicio: ${startActivityDate}` : ''}
                 </p>
-                <p className="text-[10px] text-slate-600">
-                  IVA: {ivaCondition} • Inicio: {startActivityDate}
-                </p>
-                <div className="mt-2 inline-block px-3 py-1 bg-slate-900 text-white font-bold text-xs rounded uppercase">
+                <div className="mt-1.5 inline-block px-2.5 py-0.5 bg-slate-900 text-white font-bold text-[11px] rounded uppercase">
                   {docMeta.label}
                 </div>
               </div>
 
               {/* DATOS DE COMPROBANTE Y CLIENTE */}
-              <div className="text-[11px] space-y-1 pb-2 border-b border-dashed border-slate-400">
+              <div className="text-[10px] space-y-0.5 pb-2 border-b border-dashed border-slate-400">
                 <div>Nro. Comp: <strong>{fullDocNumber}</strong></div>
                 {voucher.orderRef && <div>Orden de Taller: <strong>#{voucher.orderRef}</strong></div>}
                 {voucher.deviceModel && <div>Equipo: <strong>{voucher.deviceModel}</strong></div>}
@@ -690,14 +811,14 @@ export default function OfficialFiscalInvoice({
               </div>
 
               {/* ÍTEMS EN FORMATO TICKET */}
-              <div className="space-y-1.5 pb-2 border-b border-dashed border-slate-400 text-[11px]">
-                <div className="flex justify-between font-bold text-[10px] text-slate-500 uppercase">
+              <div className="space-y-1.5 pb-2 border-b border-dashed border-slate-400 text-[10px]">
+                <div className="flex justify-between font-bold text-[9px] text-slate-500 uppercase">
                   <span>Cant • Descripción</span>
                   <span>Total</span>
                 </div>
                 {voucher.items?.map((item, idx) => (
-                  <div key={idx} className="flex justify-between">
-                    <span className="truncate pr-2">
+                  <div key={idx} className="flex justify-between gap-2">
+                    <span className="break-words">
                       {item.quantity}x {item.name} {item.color && item.color !== '-' ? `(${item.color})` : ''}
                     </span>
                     <span className="font-bold whitespace-nowrap">
@@ -708,45 +829,67 @@ export default function OfficialFiscalInvoice({
               </div>
 
               {/* TOTALES */}
-              <div className="space-y-1 text-right text-xs pt-1">
+              <div className="space-y-1 text-right text-[11px] pt-1">
                 {discountAmount > 0 && (
                   <div className="flex justify-between text-amber-600 font-bold">
                     <span>Descuento:</span>
                     <span>-${discountAmount.toLocaleString('es-AR')}</span>
                   </div>
                 )}
-                <div className="flex justify-between text-base font-black pt-1 border-t border-slate-900 font-sans">
+                <div className="flex justify-between text-sm font-black pt-1 border-t border-slate-900 font-sans">
                   <span>TOTAL:</span>
                   <span>${total.toLocaleString('es-AR')}</span>
                 </div>
+                {advancePayment > 0 && (
+                  <div className="pt-1 border-t border-dashed border-slate-300 space-y-0.5 text-[10px]">
+                    <div className="flex justify-between text-slate-600">
+                      <span>Seña imputada:</span>
+                      <span>-${advancePayment.toLocaleString('es-AR')}</span>
+                    </div>
+                    <div className="flex justify-between font-bold text-slate-900">
+                      <span>Saldo abonado:</span>
+                      <span>${cashCollected.toLocaleString('es-AR')}</span>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {/* PIE TÉRMICO CON QR Y CAE */}
-              <div className="pt-3 border-t border-dashed border-slate-400 text-center space-y-2">
-                <div className="flex justify-center">
-                  <div className="p-2 bg-white border border-slate-300 rounded shadow-2xs">
-                    <QRCodeSVG 
-                      value={qrUrl} 
-                      size={115} 
-                      level="M" 
-                      includeMargin={false}
-                    />
-                  </div>
-                </div>
+              {/* PIE TÉRMICO CON QR Y CAE (solo si tiene CAE real) */}
+              <div className="pt-2.5 border-t border-dashed border-slate-400 text-center space-y-1.5">
+                {isFiscal && hasRealCae && qrUrl ? (
+                  <>
+                    <div className="flex justify-center">
+                      <div className="p-1.5 bg-white border border-slate-300 rounded shadow-2xs">
+                        <QRCodeSVG 
+                          value={qrUrl} 
+                          size={108} 
+                          level="M" 
+                          includeMargin={false}
+                        />
+                      </div>
+                    </div>
 
-                <div className="space-y-0.5 text-[10px]">
-                  <div className="font-bold text-xs">
-                    CAE N°: <span className="font-mono">{caeNumber}</span>
+                    <div className="space-y-0.5 text-[10px]">
+                      <div className="font-bold text-[11px]">
+                        CAE N°: <span className="font-mono">{caeNumber}</span>
+                      </div>
+                      <div>
+                        Vto. CAE: <strong>{caeVtoStr}</strong>
+                      </div>
+                      <div className="text-[9px] text-slate-500 pt-1">
+                        Comprobante Autorizado por AFIP / ARCA
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-[9px] text-slate-600 font-bold uppercase">
+                    {isFiscal
+                      ? 'DOCUMENTO NO VÁLIDO COMO FACTURA (SIN CAE)'
+                      : 'COMPROBANTE NO FISCAL'}
                   </div>
-                  <div>
-                    Vto. CAE: <strong>{caeVtoStr}</strong>
-                  </div>
-                  <div className="text-[9px] text-slate-500 pt-1">
-                    Comprobante Autorizado por AFIP / ARCA
-                  </div>
-                  <div className="text-[9px] text-slate-400">
-                    ¡Muchas gracias por su compra!
-                  </div>
+                )}
+                <div className="text-[9px] text-slate-400">
+                  ¡Muchas gracias por su compra!
                 </div>
               </div>
 
@@ -757,4 +900,9 @@ export default function OfficialFiscalInvoice({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 }
