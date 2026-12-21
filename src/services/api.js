@@ -485,6 +485,17 @@ export async function emitAfipInvoice(invoiceData) {
 }
 
 /**
+ * Emite una Nota de Crédito A/B/C REAL en ARCA (WSFEv1 con CbtesAsoc) asociada a una factura emitida
+ */
+export async function emitAfipCreditNote({ saleId, reason, clientRequestId }) {
+  const res = await request('/afip/credit-note', {
+    method: 'POST',
+    body: JSON.stringify({ saleId, reason, clientRequestId })
+  });
+  return res;
+}
+
+/**
  * Envía un comprobante PDF adjunto por WhatsApp (Baileys)
  */
 export async function sendWhatsAppDocument({ phone, pdfBase64, fileName, caption, customerName }) {
@@ -697,6 +708,7 @@ export const api = {
   generateAfipCsr,
   uploadAfipCertificate,
   emitAfipInvoice,
+  emitAfipCreditNote,
   sendWhatsAppDocument,
   sendInvoiceEmail,
   deactivateAfip,

@@ -1570,6 +1570,12 @@ function normalizeDocumentType(raw) {
     'factura b': 'factura_b',
     factura_c: 'factura_c',
     'factura c': 'factura_c',
+    nota_credito_a: 'nota_credito_a',
+    'nota de credito a': 'nota_credito_a',
+    nota_credito_b: 'nota_credito_b',
+    'nota de credito b': 'nota_credito_b',
+    nota_credito_c: 'nota_credito_c',
+    'nota de credito c': 'nota_credito_c',
     remito: 'remito',
     recibo: 'recibo',
     presupuesto: 'presupuesto',
@@ -3111,6 +3117,183 @@ app.post('/api/afip/emit', requireAuth, async (req, res) => {
       success: false,
       error: error.message
     });
+  }
+});
+
+// POST /api/afip/credit-note (Emite Nota de Crédito A/B/C REAL en ARCA asociada a una factura emitida)
+app.post('/api/afip/credit-note', requireAuth, async (req, res) => {
+  const { saleId, reason = 'Anulación de comprobante', clientRequestId } = req.body || {};
+  const dbConnected = await isDbConnected();
+  if (!dbConnected) {
+    return res.status(503).json({ success: false, error: 'Base de datos PostgreSQL no disponible.' });
+  }
+
+  try {
+    // 1. Idempotencia
+    const cleanReqId = clientRequestId ? String(clientRequestId).trim().slice(0, 80) : null;
+    if (cleanReqId) {
+      const existingNc = await query('SELECT * FROM sales WHERE client_request_id = $1 LIMIT 1', [cleanReqId]);
+      if (existingNc.rowCount > 0) {
+        return res.status(200).json({
+          success: true,
+          idempotent: true,
+          sale: mapSaleRow(existingNc.rows[0])
+        });
+      }
+    }
+
+    if (!saleId) {
+      return res.status(400).json({ success: false, error: 'Falta el ID de la factura original a anular.' });
+    }
+
+    // 2. Buscar factura original en PostgreSQL
+    const origRes = await query(
+      'SELECT * FROM sales WHERE CAST(id AS TEXT) = $1 OR ticket_number = $1 OR document_number = $1 LIMIT 1',
+      [String(saleId)]
+    );
+    if (origRes.rowCount === 0) {
+      return res.status(404).json({ success: false, error: 'Factura original no encontrada en la base de datos.' });
+    }
+
+    const orig = origRes.rows[0];
+    const origType = normalizeDocumentType(orig.document_type);
+    const ncTypeMap = {
+      factura_a: { ncDocType: 'nota_credito_a', origAfipTipo: 1 },
+      factura_b: { ncDocType: 'nota_credito_b', origAfipTipo: 6 },
+      factura_c: { ncDocType: 'nota_credito_c', origAfipTipo: 11 }
+    };
+    const mapping = ncTypeMap[origType];
+    if (!mapping) {
+      return res.status(400).json({
+        success: false,
+        error: `Solo se puede emitir Nota de Crédito sobre Facturas A, B o C (este comprobante es "${origType}").`
+      });
+    }
+
+    if (!orig.cae || String(orig.cae).replace(/[^0-9]/g, '').length < 14) {
+      return res.status(400).json({
+        success: false,
+        error: 'Este comprobante no tiene CAE de ARCA. Solo las facturas autorizadas por ARCA requieren Nota de Crédito.'
+      });
+    }
+
+    const origCustomer = orig.customer_data || {};
+    if (origCustomer.creditNoteNumber) {
+      return res.status(400).json({
+        success: false,
+        error: `Esta factura ya fue anulada previamente con la Nota de Crédito ${origCustomer.creditNoteNumber}.`
+      });
+    }
+
+    // 3. Cargar credenciales reales ARCA
+    const { fullConfig, certPem, keyPem, cuit, puntoVenta: configPtoVta, environment } = await loadArcaConfigAndCredentials();
+    if (!certPem || !keyPem || cuit.length !== 11 || fullConfig.afip?.status !== 'active') {
+      return res.status(400).json({
+        success: false,
+        error: 'ARCA no está activo o faltan certificados para emitir Nota de Crédito.'
+      });
+    }
+
+    // Extraer punto de venta y número de comprobante originales
+    const origDocStr = String(orig.document_number || orig.ticket_number || '');
+    const origPtoVta = parseInt(orig.punto_venta || configPtoVta || 1, 10) || 1;
+    const matchNum = origDocStr.match(/(\d+)$/);
+    const origNro = matchNum ? parseInt(matchNum[1], 10) : 0;
+    if (!origNro) {
+      return res.status(400).json({ success: false, error: `No se pudo determinar el número de comprobante original (${origDocStr}).` });
+    }
+
+    const origDateObj = orig.created_at ? new Date(orig.created_at) : new Date();
+    const origCbteFch = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Argentina/Buenos_Aires',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(origDateObj).replace(/-/g, '');
+
+    const absTotal = Math.abs(parseFloat(orig.total || 0));
+    const absSubtotal = Math.abs(parseFloat(orig.subtotal || orig.total || 0));
+    const absCash = Math.abs(parseFloat(orig.cash_collected ?? orig.total ?? 0));
+
+    // 4. Emitir Nota de Crédito REAL en ARCA (con CbtesAsoc)
+    const arcaResult = await arcaService.emitirComprobante({
+      certPem,
+      keyPem,
+      cuit,
+      environment,
+      puntoVenta: origPtoVta,
+      documentType: mapping.ncDocType,
+      customer: origCustomer,
+      items: Array.isArray(orig.items) ? orig.items : [],
+      total: absTotal,
+      subtotal: absSubtotal,
+      discountAmount: Math.abs(parseFloat(orig.discount || 0)),
+      associatedVoucher: {
+        tipo: mapping.origAfipTipo,
+        ptoVta: origPtoVta,
+        nro: origNro,
+        cbteFch: origCbteFch
+      }
+    });
+
+    // 5. Registrar Nota de Crédito en sales con monto negativo (resta de Caja Diaria y Balance Mensual)
+    const officialNcNumber = arcaResult.documentNumber;
+    const ticketNumber = `NC-${mapping.ncDocType.slice(-1).toUpperCase()}-${officialNcNumber}`;
+    const ncNotes = `Anulación de ${origType.toUpperCase().replace('_', ' ')} ${origDocStr} (CAE orig: ${orig.cae}). Motivo: ${String(reason || 'Anulación').trim()}`;
+
+    const ncInsert = await query(
+      `INSERT INTO sales (
+        client_request_id, ticket_number, document_type, document_number,
+        cae, cae_vto, punto_venta, is_budget, advance_payment, cash_collected,
+        order_ref, notes, items, subtotal, discount, total, payment_method, customer_data, seller
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, 0, $8, $9, $10, $11, $12, 0, $13, $14, $15, $16)
+      RETURNING *;`,
+      [
+        cleanReqId,
+        ticketNumber,
+        mapping.ncDocType,
+        officialNcNumber,
+        arcaResult.cae,
+        arcaResult.caeVto,
+        origPtoVta,
+        -absCash,
+        orig.order_ref || null,
+        ncNotes,
+        JSON.stringify(orig.items || []),
+        -absSubtotal,
+        -absTotal,
+        orig.payment_method || 'Efectivo',
+        JSON.stringify({ ...origCustomer, associatedVoucherNumber: origDocStr }),
+        orig.seller || 'Administración Montec'
+      ]
+    );
+
+    // 6. Marcar factura original como anulada con referencia a la Nota de Crédito
+    const updatedOrigCustomer = {
+      ...origCustomer,
+      creditNoteNumber: officialNcNumber,
+      creditNoteCae: arcaResult.cae,
+      annulledAt: new Date().toISOString()
+    };
+    await query(
+      'UPDATE sales SET customer_data = $1 WHERE id = $2',
+      [JSON.stringify(updatedOrigCustomer), orig.id]
+    );
+
+    const mappedNc = mapSaleRow(ncInsert.rows[0]);
+    console.log(`✅ [ARCA ${environment.toUpperCase()}] ${mapping.ncDocType.toUpperCase()} ${officialNcNumber} emitida (anula ${origDocStr}) | CAE: ${arcaResult.cae}`);
+
+    res.status(201).json({
+      success: true,
+      message: `Nota de Crédito ${officialNcNumber} autorizada por ARCA (CAE: ${arcaResult.cae}).`,
+      sale: mappedNc,
+      originalSaleId: orig.id,
+      arca: arcaResult
+    });
+  } catch (error) {
+    console.error('❌ Error emitiendo Nota de Crédito ARCA:', error.message);
+    res.status(400).json({ success: false, error: error.message });
   }
 });
 

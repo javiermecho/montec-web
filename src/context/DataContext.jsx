@@ -2282,6 +2282,41 @@ export function DataProvider({ children }) {
     return officialSale;
   };
 
+  /**
+   * Emite una Nota de Crédito A/B/C REAL en ARCA (asociada a una factura existente) y actualiza Caja Diaria.
+   */
+  const emitCreditNoteAsync = async (saleId, reason = 'Anulación de comprobante') => {
+    const clientRequestId = generateClientRequestId();
+    const res = await api.emitAfipCreditNote({ saleId, reason, clientRequestId });
+    if (!res?.success || !res.data?.sale) {
+      throw new Error(res?.error || 'ARCA no autorizó la Nota de Crédito.');
+    }
+
+    const ncSale = { ...res.data.sale, pendingSync: false };
+    setSales(prev => {
+      const updated = prev.map(s => {
+        if (String(s.id) === String(saleId) || String(s.id) === String(res.data.originalSaleId)) {
+          return {
+            ...s,
+            customer: {
+              ...(s.customer || {}),
+              creditNoteNumber: ncSale.documentNumber,
+              creditNoteCae: ncSale.cae
+            }
+          };
+        }
+        return s;
+      });
+      const finalSales = [ncSale, ...updated.filter(s => s.id !== ncSale.id)];
+      try {
+        localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(finalSales));
+      } catch (e) {}
+      return finalSales;
+    });
+
+    return ncSale;
+  };
+
   const updateSale = (saleId, updatedFields) => {
     if (updatedFields.customer) {
       saveClientToPadron(updatedFields.customer);
@@ -3475,6 +3510,7 @@ export function DataProvider({ children }) {
       recordSale,
       recordSaleAsync,
       emitFiscalSaleAsync,
+      emitCreditNoteAsync,
       updateSale,
       recordUnifiedDelivery,
       deleteSale,

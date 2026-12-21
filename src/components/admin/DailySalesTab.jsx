@@ -33,6 +33,9 @@ export const DOCUMENT_TYPES = [
   { id: 'factura_b', label: 'Factura B', shortLabel: 'FAC B', prefix: 'FAC-B', color: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30', colorLight: 'bg-emerald-50 text-emerald-700 border-emerald-300', colorDark: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
   { id: 'factura_a', label: 'Factura A', shortLabel: 'FAC A', prefix: 'FAC-A', color: 'bg-blue-500/15 text-blue-300 border-blue-500/30', colorLight: 'bg-blue-50 text-blue-700 border-blue-300', colorDark: 'bg-blue-500/15 text-blue-300 border-blue-500/30' },
   { id: 'factura_c', label: 'Factura C', shortLabel: 'FAC C', prefix: 'FAC-C', color: 'bg-purple-500/15 text-purple-300 border-purple-500/30', colorLight: 'bg-purple-50 text-purple-700 border-purple-300', colorDark: 'bg-purple-500/15 text-purple-300 border-purple-500/30' },
+  { id: 'nota_credito_c', label: 'Nota de Crédito C', shortLabel: 'NC C', prefix: 'NC-C', color: 'bg-rose-500/15 text-rose-300 border-rose-500/30', colorLight: 'bg-rose-50 text-rose-700 border-rose-300', colorDark: 'bg-rose-500/15 text-rose-300 border-rose-500/30' },
+  { id: 'nota_credito_b', label: 'Nota de Crédito B', shortLabel: 'NC B', prefix: 'NC-B', color: 'bg-rose-500/15 text-rose-300 border-rose-500/30', colorLight: 'bg-rose-50 text-rose-700 border-rose-300', colorDark: 'bg-rose-500/15 text-rose-300 border-rose-500/30' },
+  { id: 'nota_credito_a', label: 'Nota de Crédito A', shortLabel: 'NC A', prefix: 'NC-A', color: 'bg-rose-500/15 text-rose-300 border-rose-500/30', colorLight: 'bg-rose-50 text-rose-700 border-rose-300', colorDark: 'bg-rose-500/15 text-rose-300 border-rose-500/30' },
   { id: 'remito', label: 'Remito de Entrega', shortLabel: 'REMITO', prefix: 'REM', color: 'bg-amber-500/15 text-amber-300 border-amber-500/30', colorLight: 'bg-amber-50 text-amber-800 border-amber-300', colorDark: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
   { id: 'ticket_x', label: 'Ticket X (No Fiscal)', shortLabel: 'TICKET X', prefix: 'TCK', color: 'bg-zinc-700/30 text-zinc-300 border-zinc-600', colorLight: 'bg-slate-100 text-slate-700 border-slate-300', colorDark: 'bg-zinc-700/30 text-zinc-300 border-zinc-600' },
   { id: 'recibo', label: 'Recibo Oficial', shortLabel: 'RECIBO', prefix: 'REC', color: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30', colorLight: 'bg-cyan-50 text-cyan-700 border-cyan-300', colorDark: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' }
@@ -54,8 +57,30 @@ export const PAYMENT_METHODS = [
 ];
 
 export default function DailySalesTab() {
-  const { sales = [], recordSale, updateSale, deleteSale, panelTheme, businessConfig } = useData();
+  const { sales = [], recordSale, emitCreditNoteAsync, updateSale, deleteSale, panelTheme, businessConfig } = useData();
   const isLight = panelTheme === 'light';
+  const [emittingNcId, setEmittingNcId] = useState(null);
+
+  const handleEmitCreditNote = async (sale) => {
+    if (!sale || emittingNcId) return;
+    const docNum = sale.documentNumber || sale.ticketNumber || '';
+    const reason = window.prompt(
+      `Emitir NOTA DE CRÉDITO oficial en ARCA para anular ${docNum} ($${Math.abs(Number(sale.total || 0)).toLocaleString('es-AR')}).\n\nIngresá el motivo de anulación:`,
+      'Anulación por error de facturación'
+    );
+    if (reason === null) return;
+
+    setEmittingNcId(sale.id);
+    try {
+      const ncSale = await emitCreditNoteAsync(sale.id, reason.trim() || 'Anulación de comprobante');
+      alert(`✅ Nota de Crédito ${ncSale.documentNumber} autorizada por ARCA.\nCAE: ${ncSale.cae} (Vto: ${ncSale.caeVto})`);
+      handlePrintReceipt(ncSale);
+    } catch (err) {
+      alert(`❌ No se pudo emitir la Nota de Crédito en ARCA:\n${err?.message || 'Error inesperado'}`);
+    } finally {
+      setEmittingNcId(null);
+    }
+  };
 
   // Filtros de fecha
   const [dateFilterMode, setDateFilterMode] = useState('today'); // 'today', 'yesterday', 'last7', 'month', 'custom', 'all'
@@ -829,23 +854,52 @@ export default function DailySalesTab() {
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
 
-                          {/* Eliminar */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (window.confirm(`¿Seguro que deseás anular/eliminar este comprobante (${sale.documentNumber || sale.ticketNumber})?`)) {
-                                deleteSale(sale.id);
-                              }
-                            }}
-                            className={`p-1.5 rounded-lg transition-colors cursor-pointer border ${
-                              isLight
-                                ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
-                                : 'bg-zinc-800 hover:bg-rose-950 text-zinc-400 hover:text-rose-400 border-zinc-700'
-                            }`}
-                            title="Eliminar o anular venta"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {/* Emitir Nota de Crédito oficial en ARCA (solo facturas A/B/C con CAE y aún no anuladas) */}
+                          {['factura_a', 'factura_b', 'factura_c'].includes(String(sale.documentType || '').toLowerCase()) &&
+                           sale.cae && !sale.customer?.creditNoteNumber && (
+                            <button
+                              type="button"
+                              disabled={emittingNcId === sale.id}
+                              onClick={() => handleEmitCreditNote(sale)}
+                              className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer border disabled:opacity-50 ${
+                                isLight
+                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                                  : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'
+                              }`}
+                              title="Emitir Nota de Crédito oficial en ARCA para anular esta factura"
+                            >
+                              {emittingNcId === sale.id ? 'Emitiendo...' : 'Nota Crédito'}
+                            </button>
+                          )}
+
+                          {sale.customer?.creditNoteNumber && (
+                            <span
+                              className="px-2 py-1 rounded-lg text-[10px] font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30"
+                              title={`Anulada con Nota de Crédito ${sale.customer.creditNoteNumber}`}
+                            >
+                              Anulada ({sale.customer.creditNoteNumber})
+                            </span>
+                          )}
+
+                          {/* Eliminar (solo comprobantes sin CAE fiscal; los fiscales se anulan con Nota de Crédito) */}
+                          {!sale.cae && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (window.confirm(`¿Seguro que deseás anular/eliminar este comprobante (${sale.documentNumber || sale.ticketNumber})?`)) {
+                                  deleteSale(sale.id);
+                                }
+                              }}
+                              className={`p-1.5 rounded-lg transition-colors cursor-pointer border ${
+                                isLight
+                                  ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border-rose-200'
+                                  : 'bg-zinc-800 hover:bg-rose-950 text-zinc-400 hover:text-rose-400 border-zinc-700'
+                              }`}
+                              title="Eliminar comprobante interno"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

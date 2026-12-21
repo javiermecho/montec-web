@@ -44,6 +44,27 @@ export const AFIP_DOCUMENT_TYPES = {
     afipCode: 11,
     discriminatesIva: false
   },
+  NOTA_CREDITO_A: {
+    letter: 'A',
+    code: '003',
+    label: 'NOTA DE CRÉDITO A',
+    afipCode: 3,
+    discriminatesIva: true
+  },
+  NOTA_CREDITO_B: {
+    letter: 'B',
+    code: '008',
+    label: 'NOTA DE CRÉDITO B',
+    afipCode: 8,
+    discriminatesIva: false
+  },
+  NOTA_CREDITO_C: {
+    letter: 'C',
+    code: '013',
+    label: 'NOTA DE CRÉDITO C',
+    afipCode: 13,
+    discriminatesIva: false
+  },
   PRESUPUESTO: {
     letter: 'X',
     code: '000',
@@ -198,7 +219,7 @@ export default function OfficialFiscalInvoice({
 
   const rawDocType = String(voucher.documentType || 'TICKET_X').toUpperCase();
   const docMeta = AFIP_DOCUMENT_TYPES[rawDocType] || AFIP_DOCUMENT_TYPES.TICKET_X;
-  const isFiscal = rawDocType.startsWith('FACTURA');
+  const isFiscal = rawDocType.startsWith('FACTURA') || rawDocType.startsWith('NOTA_CREDITO');
 
   // Datos de la empresa emisora (sin CUIT ni fechas inventadas)
   const business = businessConfig?.business || {};
@@ -261,13 +282,13 @@ export default function OfficialFiscalInvoice({
   const customerAddress = customer.address || 'Mar del Plata';
   const paymentMethod = voucher.paymentMethod || 'Efectivo';
 
-  // Cálculos de IVA y Netos por alícuota de cada ítem (sin dividir rígidamente por 1.21)
-  const total = parseFloat(voucher.total || 0);
-  const subtotal = parseFloat(voucher.subtotal || total);
-  const discountAmount = parseFloat(voucher.discountAmount || 0);
-  const advancePayment = parseFloat(voucher.advancePayment || 0);
+  // Cálculos de IVA y Netos por alícuota de cada ítem (en Notas de Crédito usar valor absoluto para comprobante y QR ARCA)
+  const total = Math.abs(parseFloat(voucher.total || 0));
+  const subtotal = Math.abs(parseFloat(voucher.subtotal || total));
+  const discountAmount = Math.abs(parseFloat(voucher.discountAmount || 0));
+  const advancePayment = Math.abs(parseFloat(voucher.advancePayment || 0));
   const cashCollected = voucher.cashCollected !== undefined && voucher.cashCollected !== null
-    ? parseFloat(voucher.cashCollected)
+    ? Math.abs(parseFloat(voucher.cashCollected))
     : Math.max(0, total - advancePayment);
 
   const ivaBreakdown = (() => {

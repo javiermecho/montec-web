@@ -498,7 +498,8 @@ export async function emitirComprobante({
   total = 0,
   subtotal = 0,
   discountAmount = 0,
-  concepto = null
+  concepto = null,
+  associatedVoucher = null // { tipo: 11, ptoVta: 5, nro: 1, cbteFch: 'YYYYMMDD' } obligatorio para Notas de Crédito
 }) {
   const cleanCuit = String(cuit || '').replace(/[^0-9]/g, '');
   if (cleanCuit.length !== 11) {
@@ -512,9 +513,14 @@ export async function emitirComprobante({
   }
 
   const ptoVta = parseInt(puntoVenta, 10) || 1;
-  const numericTotal = round2(total);
+  const numericTotal = round2(Math.abs(Number(total) || 0));
   if (numericTotal <= 0) {
     throw new Error('El importe total del comprobante debe ser mayor a $0 para solicitar CAE.');
+  }
+
+  const isCreditNote = [3, 8, 13].includes(cbteTipo);
+  if (isCreditNote && (!associatedVoucher || !associatedVoucher.tipo || !associatedVoucher.nro)) {
+    throw new Error('Para emitir una Nota de Crédito en ARCA es obligatorio indicar el comprobante original asociado.');
   }
 
   // Documento del receptor
@@ -522,10 +528,10 @@ export async function emitirComprobante({
   let docTipo = 99; // Sin identificar / Consumidor Final
   let docNro = 0;
 
-  if (cbteTipo === 1) {
-    // Factura A exige CUIT (80) de 11 dígitos
+  if (cbteTipo === 1 || cbteTipo === 3) {
+    // Factura A / Nota de Crédito A exige CUIT (80) de 11 dígitos
     if (rawDocNum.length !== 11) {
-      throw new Error('Para emitir Factura A es obligatorio ingresar un CUIT válido del cliente (11 dígitos).');
+      throw new Error('Para emitir Factura A / Nota de Crédito A es obligatorio un CUIT válido del cliente (11 dígitos).');
     }
     docTipo = 80;
     docNro = rawDocNum;
@@ -537,7 +543,7 @@ export async function emitirComprobante({
     docNro = rawDocNum;
   }
 
-  const condicionIvaReceptorId = cbteTipo === 1 ? 1 : mapCondicionIvaReceptor(customer.taxCondition);
+  const condicionIvaReceptorId = (cbteTipo === 1 || cbteTipo === 3) ? 1 : mapCondicionIvaReceptor(customer.taxCondition);
 
   // Determinar Concepto: 1=Productos, 2=Servicios, 3=Productos y Servicios
   let finalConcepto = concepto ? parseInt(concepto, 10) : 0;
@@ -570,7 +576,7 @@ export async function emitirComprobante({
     const rateTotals = new Map(); // id -> { base, iva }
     const arr = Array.isArray(items) ? items : [];
 
-    if (cbteTipo === 1 && arr.length > 0) {
+    if ((cbteTipo === 1 || cbteTipo === 3) && arr.length > 0) {
       // En Factura A los precios unitarios del POS son netos + IVA por ítem
       let rawBaseSum = 0;
       arr.forEach(item => {
@@ -654,6 +660,20 @@ export async function emitirComprobante({
       ].join('\n')
     : '';
 
+  const cbtesAsocXml = (isCreditNote && associatedVoucher)
+    ? [
+        '          <CbtesAsoc>',
+        '            <CbteAsoc>',
+        `              <Tipo>${parseInt(associatedVoucher.tipo, 10)}</Tipo>`,
+        `              <PtoVta>${parseInt(associatedVoucher.ptoVta || ptoVta, 10)}</PtoVta>`,
+        `              <Nro>${parseInt(associatedVoucher.nro, 10)}</Nro>`,
+        `              <Cuit>${cleanCuit}</Cuit>`,
+        associatedVoucher.cbteFch ? `              <CbteFch>${String(associatedVoucher.cbteFch).replace(/[^0-9]/g, '').slice(0, 8)}</CbteFch>` : '',
+        '            </CbteAsoc>',
+        '          </CbtesAsoc>'
+      ].filter(Boolean).join('\n')
+    : '';
+
   const requestXml = [
     '      <Auth>',
     `        <Token>${escapeXml(ta.token)}</Token>`,
@@ -684,6 +704,7 @@ export async function emitirComprobante({
     '            <MonId>PES</MonId>',
     '            <MonCotiz>1</MonCotiz>',
     `            <CondicionIVAReceptorId>${condicionIvaReceptorId}</CondicionIVAReceptorId>`,
+    cbtesAsocXml,
     ivaXml,
     '          </FECAEDetRequest>',
     '        </FeDetReq>',
