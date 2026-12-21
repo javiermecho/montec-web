@@ -1579,11 +1579,26 @@ export function DataProvider({ children }) {
       return updated;
     });
 
-    // 2. Notificación en segundo plano a PostgreSQL
+    // 2. Sincronizar cobro/seña con PostgreSQL y reconciliar estado con la respuesta oficial del servidor
     api.updateOrdenPago(orderId, {
       amount,
       method: paymentMethod,
+      note: note || 'Seña / pago registrado en taller',
       operator: 'Operador Mostrador'
+    }).then(res => {
+      if (res?.success && res.order) {
+        setOrders(prev => {
+          const reconciled = prev.map(o =>
+            (o.id === orderId || o.orderNumber === orderId || o.id === res.order.id)
+              ? { ...o, ...res.order }
+              : o
+          );
+          try {
+            localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(reconciled));
+          } catch (e) {}
+          return reconciled;
+        });
+      }
     }).catch(e => {
       console.warn('⚠️ No se pudo sincronizar cobro con PostgreSQL:', e.message);
     });

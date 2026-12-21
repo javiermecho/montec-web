@@ -1162,7 +1162,7 @@ app.patch('/api/orders/:id/budget', requireAuth, async (req, res) => {
 // Registrar pago / seña o cobro de saldo
 app.patch('/api/orders/:id/payments', requireAuth, async (req, res) => {
   const { id } = req.params;
-  const { amount, method, operator, isFinalPayment } = req.body;
+  const { amount, method, operator, isFinalPayment, note } = req.body;
   const dbConnected = await isDbConnected();
 
   if (!dbConnected) {
@@ -1183,15 +1183,22 @@ app.patch('/api/orders/:id/payments', requireAuth, async (req, res) => {
 
     const currentOrder = existingRes.rows[0];
     const payAmount = parseFloat(amount || 0);
-    const newBalance = Math.max(0, parseFloat(currentOrder.balance_due || 0) - payAmount);
+    const currentDeposit = parseFloat(currentOrder.deposit || 0);
+    const currentBudget = parseFloat(currentOrder.budget_total || 0);
+    const newDeposit = Math.max(0, currentDeposit + payAmount);
+    const newBalance = currentBudget > 0
+      ? Math.max(0, currentBudget - newDeposit)
+      : Math.max(0, parseFloat(currentOrder.balance_due || 0) - payAmount);
     
     const currentPayments = Array.isArray(currentOrder.payments) ? currentOrder.payments : [];
     const newPayment = {
       id: `PAY-${Date.now()}`,
       date: new Date().toISOString(),
+      timestamp: new Date().toISOString(),
       type: isFinalPayment ? 'saldo_final' : 'pago_parcial',
       amount: payAmount,
       method: method || 'Efectivo',
+      note: note || (isFinalPayment ? 'Cobro final en entrega' : 'Seña / pago parcial'),
       receiver: operator || 'Operador Mostrador'
     };
     const updatedPayments = [...currentPayments, newPayment];
@@ -1199,8 +1206,8 @@ app.patch('/api/orders/:id/payments', requireAuth, async (req, res) => {
     const currentLogs = Array.isArray(currentOrder.logs) ? currentOrder.logs : [];
     const newLog = {
       date: new Date().toISOString(),
-      action: isFinalPayment ? 'Cobro Final Registrado' : 'Pago Registrado',
-      details: `Cobro de $${payAmount.toLocaleString('es-AR')} por ${method || 'Efectivo'}. Saldo restante: $${newBalance.toLocaleString('es-AR')}.`,
+      action: isFinalPayment ? 'Cobro Final Registrado' : 'Seña / Pago Registrado',
+      details: `Cobro de $${payAmount.toLocaleString('es-AR')} por ${method || 'Efectivo'}. Total abonado: $${newDeposit.toLocaleString('es-AR')}. Saldo restante: $${newBalance.toLocaleString('es-AR')}.`,
       user: operator || 'Operador Mostrador'
     };
     const updatedLogs = [newLog, ...currentLogs];
@@ -1210,22 +1217,35 @@ app.patch('/api/orders/:id/payments', requireAuth, async (req, res) => {
       newStatus = 'delivered';
     }
 
+    const existingServiceData = typeof currentOrder.service_data === 'object' && currentOrder.service_data !== null
+      ? currentOrder.service_data
+      : (JSON.parse(currentOrder.service_data || '{}'));
+
+    const updatedServiceData = {
+      ...existingServiceData,
+      deposit: newDeposit,
+      balanceDue: newBalance,
+      status: newStatus
+    };
+
     const updateSql = `
       UPDATE repair_orders 
-      SET balance_due = $1, status = $2, payments = $3, logs = $4, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $5
+      SET deposit = $1, balance_due = $2, status = $3, service_data = $4, payments = $5, logs = $6, updated_at = CURRENT_TIMESTAMP
+      WHERE id = $7
       RETURNING *;
     `;
 
     const result = await query(updateSql, [
+      newDeposit,
       newBalance,
       newStatus,
+      JSON.stringify(updatedServiceData),
       JSON.stringify(updatedPayments),
       JSON.stringify(updatedLogs),
       currentOrder.id
     ]);
 
-    console.log(`✅ Pago de $${payAmount} registrado en orden ${currentOrder.order_number} en PostgreSQL`);
+    console.log(`✅ Pago/Seña de $${payAmount} registrado en orden ${currentOrder.order_number} (Deposit total: $${newDeposit}, Saldo: $${newBalance})`);
     res.json({
       success: true,
       message: 'Pago registrado exitosamente',

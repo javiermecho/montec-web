@@ -441,6 +441,7 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Efectivo');
   const [paymentNote, setPaymentNote] = useState('');
+  const [paymentNotifyWa, setPaymentNotifyWa] = useState(true);
 
   // Costo de repuesto & Buscador en proveedores
   const [isPartCostModalOpen, setIsPartCostModalOpen] = useState(false);
@@ -988,14 +989,62 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
     setNewNoteText('');
   };
 
-  // Registrar cobro
+  // Registrar cobro / seña con notificación WhatsApp (modal de confirmación)
   const handleRecordPaymentSubmit = (e) => {
     e.preventDefault();
-    if (!selectedOrder || !paymentAmount || Number(paymentAmount) <= 0) return;
-    recordOrderPayment(selectedOrder.id, Number(paymentAmount), paymentMethod, paymentNote);
+    const amountNum = Number(paymentAmount);
+    if (!selectedOrder || !amountNum || amountNum <= 0) return;
+
+    const targetOrder = selectedOrder;
+    const methodUsed = paymentMethod;
+    const noteUsed = paymentNote.trim();
+
+    recordOrderPayment(targetOrder.id, amountNum, methodUsed, noteUsed);
+
+    if (paymentNotifyWa && targetOrder?.customer?.phone) {
+      const localName = businessConfig?.business?.fantasyName || 'MONTEC';
+      const clientName = targetOrder.customer?.name || 'Cliente';
+      const deviceLabel = `${targetOrder.device?.brand || ''} ${targetOrder.device?.model || ''}`.trim() || 'Equipo';
+      const currentDeposit = Number(targetOrder.service?.deposit) || 0;
+      const budgetTotal = Number(targetOrder.service?.budgetTotal) || 0;
+      const newDeposit = currentDeposit + amountNum;
+      const newBalance = Math.max(0, budgetTotal - newDeposit);
+      const trackingUrl = getOrderTrackingUrl(targetOrder.orderNumber);
+
+      let waMsg = `¡Hola ${clientName}! 👋 Te confirmamos desde *${localName}* que registramos tu seña / pago a cuenta:\n\n`;
+      waMsg += `📋 *ORDEN DE REPARACIÓN:* ${targetOrder.orderNumber}\n`;
+      waMsg += `📱 *Equipo:* ${deviceLabel}\n`;
+      waMsg += `💵 *Seña / Pago registrado:* $${amountNum.toLocaleString('es-AR')} (${methodUsed})\n`;
+      if (budgetTotal > 0) {
+        waMsg += `💰 *Total Acordado:* $${budgetTotal.toLocaleString('es-AR')}\n`;
+      }
+      waMsg += `✅ *Total Abonado:* $${newDeposit.toLocaleString('es-AR')}\n`;
+      if (budgetTotal > 0) {
+        waMsg += `⚖️ *Saldo Restante:* $${newBalance.toLocaleString('es-AR')}\n`;
+      }
+      if (noteUsed) {
+        waMsg += `📝 *Detalle:* ${noteUsed}\n`;
+      }
+      waMsg += `\n🔍 *Seguí el estado de tu equipo en vivo:*\n${trackingUrl}\n\n`;
+      waMsg += `¡Muchas gracias por confiar en ${localName}!`;
+
+      const rawPhone = String(targetOrder.customer.phone).replace(/\D/g, '');
+      const cleanPhone = rawPhone.startsWith('549') ? rawPhone : (rawPhone.startsWith('54') ? '549' + rawPhone.slice(2) : '549' + rawPhone);
+      const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(waMsg)}`;
+
+      setWaConfirmModal({
+        phone: targetOrder.customer.phone,
+        customerName: clientName,
+        message: waMsg,
+        fallbackUrl: waUrl,
+        sending: false
+      });
+    }
+
     setIsPaymentModalOpen(false);
     setPaymentAmount('');
     setPaymentNote('');
+    setPaymentNotifyWa(true);
   };
 
   // Eliminar orden (Acceso exclusivo Administrador)
@@ -2973,6 +3022,22 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
                 }`}
               />
             </div>
+
+            <label className={`flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+              paymentNotifyWa
+                ? (isLight ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200')
+                : (isLight ? 'bg-slate-50 border-slate-200 text-slate-600' : 'bg-zinc-950 border-zinc-800 text-zinc-400')
+            }`}>
+              <input
+                type="checkbox"
+                checked={paymentNotifyWa}
+                onChange={(e) => setPaymentNotifyWa(e.target.checked)}
+                className="w-4 h-4 accent-emerald-500 rounded cursor-pointer"
+              />
+              <span className="text-xs font-semibold">
+                Notificar seña / pago al cliente por WhatsApp (con confirmación previa)
+              </span>
+            </label>
 
             <div className={`flex items-center justify-end gap-2 pt-2 border-t ${isLight ? 'border-slate-200' : 'border-zinc-800'}`}>
               <button
