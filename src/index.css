@@ -535,6 +535,10 @@
     display: none !important;
   }
 
+  html.panel-compact-ui {
+    font-size: 16px !important;
+  }
+
   /* 3. Aislamiento estricto si el Comprobante Fiscal ARCA (Portal en body) o Ticket está abierto */
   body:has(#printable-fiscal-invoice) > *:not(#printable-fiscal-invoice) {
     display: none !important;
@@ -579,5 +583,12 @@
   @page {
     size: auto;
     margin: 8mm 10mm;
+  }
+}
+
+/* Escala compacta (~80%) para paneles de Taller y Administración en escritorio */
+@media (min-width: 1024px) {
+  html.panel-compact-ui {
+    font-size: 13px;
   }
 }

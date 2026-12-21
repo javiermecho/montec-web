@@ -104,6 +104,15 @@ export default function AdminPanel() {
     sales
   } = useData();
 
+  // Escala compacta (~80%) para el panel de administración en escritorio
+  useEffect(() => {
+    if (!isAdminOpen) return;
+    document.documentElement.classList.add('panel-compact-ui');
+    return () => {
+      document.documentElement.classList.remove('panel-compact-ui');
+    };
+  }, [isAdminOpen]);
+
   const { isAdmin, currentUser, logout, isTallerSubdomain } = useAuth();
   const effectiveIsAdmin = isAdminAuthenticated || isAdmin || currentUser?.role === 'admin';
 

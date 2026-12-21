@@ -62,6 +62,14 @@ export default function OperatorCockpit({ onClose }) {
 
   const isLight = panelTheme === 'light';
 
+  // Escala compacta (~80%) para aprovechar toda la pantalla en escritorio sin afectar la web pública
+  useEffect(() => {
+    document.documentElement.classList.add('panel-compact-ui');
+    return () => {
+      document.documentElement.classList.remove('panel-compact-ui');
+    };
+  }, []);
+
   // Vista activa: 'orders' (F9), 'pos' (F10), 'quote' (F11)
   const [activeTab, setActiveTab] = useState('orders');
 
