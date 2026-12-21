@@ -1,6 +1,14 @@
+import https from 'https';
+import crypto from 'crypto';
 import forge from 'node-forge';
 import axios from 'axios';
 import { query, isDbConnected } from '../db/index.js';
+
+// Los servidores de producción de ARCA (AFIP) usan claves DH de 1024 bits que OpenSSL 3 (Node 20+) rechaza sin SECLEVEL=0
+const arcaHttpsAgent = new https.Agent({
+  ciphers: 'DEFAULT:@SECLEVEL=0',
+  secureOptions: crypto.constants.SSL_OP_LEGACY_SERVER_CONNECT
+});
 
 /**
  * Servicio oficial nativo de integración directa con ARCA (ex AFIP)
@@ -317,6 +325,7 @@ export async function getAccessTicket({
   let responseXml = '';
   try {
     const resp = await axios.post(url, soapBody, {
+      httpsAgent: arcaHttpsAgent,
       headers: {
         'Content-Type': 'text/xml; charset=utf-8',
         SOAPAction: ''
@@ -389,6 +398,7 @@ async function callWsfe(environment, methodName, innerBodyXml) {
   ].join('\n');
 
   const resp = await axios.post(url, soapBody, {
+    httpsAgent: arcaHttpsAgent,
     headers: {
       'Content-Type': 'text/xml; charset=utf-8',
       SOAPAction: `http://ar.gov.afip.dif.FEV1/${methodName}`
