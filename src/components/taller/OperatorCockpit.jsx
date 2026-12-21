@@ -430,8 +430,8 @@ export default function OperatorCockpit({ onClose }) {
 
       </div>
 
-      {/* 3. ÁREA PRINCIPAL DE TRABAJO */}
-      <main className="flex-1 overflow-y-auto p-3 sm:p-5 lg:p-6 max-w-7xl w-full mx-auto">
+      {/* 3. ÁREA PRINCIPAL DE TRABAJO (ANCHO COMPLETO) */}
+      <main className="flex-1 overflow-y-auto p-3 sm:p-5 lg:px-6 lg:py-5 w-full max-w-none mx-auto">
 
         {/* PESTAÑA F9: ÓRDENES EN TALLER */}
         {activeTab === 'orders' && (

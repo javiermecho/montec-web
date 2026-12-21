@@ -716,20 +716,20 @@ export default function DailySalesTab() {
       <div className={`border rounded-2xl overflow-hidden shadow-sm transition-all ${
         isLight ? 'border-slate-200 bg-white' : 'border-zinc-800/80 bg-[#121215] shadow-lg'
       }`}>
-        <div className="overflow-x-auto max-h-[600px]">
+        <div className="overflow-x-auto max-h-[70vh]">
           <table className="w-full text-left text-xs sm:text-sm">
             <thead className={`uppercase text-[11px] font-mono tracking-wider sticky top-0 z-10 border-b backdrop-blur-md ${
               isLight ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-zinc-900/95 text-zinc-400 border-zinc-800'
             }`}>
               <tr>
-                <th className="px-4 py-3">Fecha & Hora</th>
-                <th className="px-4 py-3">Tipo de Documento</th>
-                <th className="px-4 py-3">N° Comprobante</th>
-                <th className="px-4 py-3">Cliente & Datos</th>
-                <th className="px-4 py-3">Detalle / Concepto</th>
-                <th className="px-4 py-3">Medio de Pago</th>
-                <th className="px-4 py-3 text-right">Total</th>
-                <th className="px-4 py-3 text-center">Acciones</th>
+                <th className="px-4 py-3 whitespace-nowrap">Fecha & Hora</th>
+                <th className="px-4 py-3 whitespace-nowrap">Tipo de Documento</th>
+                <th className="px-4 py-3 whitespace-nowrap">N° Comprobante</th>
+                <th className="px-4 py-3 whitespace-nowrap">Cliente & Datos</th>
+                <th className="px-4 py-3 whitespace-nowrap">Detalle / Concepto</th>
+                <th className="px-4 py-3 whitespace-nowrap">Medio de Pago</th>
+                <th className="px-4 py-3 text-right whitespace-nowrap">Total</th>
+                <th className="px-4 py-3 text-center whitespace-nowrap">Acciones</th>
               </tr>
             </thead>
             <tbody className={`divide-y font-sans ${isLight ? 'divide-slate-200' : 'divide-zinc-800/60'}`}>
@@ -775,7 +775,7 @@ export default function DailySalesTab() {
                       </td>
 
                       {/* Cliente */}
-                      <td className={`px-4 py-3 ${isLight ? 'text-slate-700' : 'text-zinc-300'}`}>
+                      <td className={`px-4 py-3 min-w-[210px] whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-zinc-300'}`}>
                         <div className={`font-semibold ${isLight ? 'text-slate-900' : 'text-white'}`}>
                           {sale.customer?.name || 'Consumidor Final'}
                         </div>
@@ -786,7 +786,7 @@ export default function DailySalesTab() {
                       </td>
 
                       {/* Detalle Ítems */}
-                      <td className={`px-4 py-3 max-w-xs truncate ${isLight ? 'text-slate-700' : 'text-zinc-300'}`}>
+                      <td className={`px-4 py-3 min-w-[260px] max-w-xl ${isLight ? 'text-slate-700' : 'text-zinc-300'}`}>
                         {Array.isArray(sale.items) && sale.items.length > 0 ? (
                           sale.items.map((it, idx) => (
                             <span key={idx} className="block truncate text-xs">
@@ -816,20 +816,20 @@ export default function DailySalesTab() {
                       </td>
 
                       {/* Acciones */}
-                      <td className="px-4 py-3 whitespace-nowrap text-center">
-                        <div className="flex items-center justify-center gap-1.5">
+                      <td className="px-4 py-3 whitespace-nowrap text-center min-w-[130px]">
+                        <div className="inline-flex items-center justify-center gap-1.5">
                           {/* Ver e Imprimir Comprobante */}
                           <button
                             type="button"
                             onClick={() => handlePrintReceipt(sale)}
-                            className={`p-1.5 rounded-lg transition-colors cursor-pointer border ${
+                            className={`p-2 rounded-lg transition-colors cursor-pointer border shrink-0 ${
                               isLight
-                                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
                                 : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white border-zinc-700'
                             }`}
                             title="Ver e Imprimir Comprobante"
                           >
-                            <Printer className="w-3.5 h-3.5" />
+                            <Printer className="w-4 h-4" />
                           </button>
 
                           {/* Modificar Tipo de Comprobante */}
@@ -844,14 +844,14 @@ export default function DailySalesTab() {
                               taxCondition: sale.customer?.taxCondition || 'Consumidor Final',
                               notes: sale.notes || ''
                             })}
-                            className={`p-1.5 rounded-lg transition-colors cursor-pointer border ${
+                            className={`p-2 rounded-lg transition-colors cursor-pointer border shrink-0 ${
                               isLight
-                                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
                                 : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white border-zinc-700'
                             }`}
                             title="Cambiar tipo de documento (Factura/Remito/Ticket)"
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
+                            <Edit3 className="w-4 h-4" />
                           </button>
 
                           {/* Emitir Nota de Crédito oficial en ARCA (solo facturas A/B/C con CAE y aún no anuladas) */}

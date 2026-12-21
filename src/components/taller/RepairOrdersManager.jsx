@@ -3562,8 +3562,8 @@ export default function RepairOrdersManager({ onSelectOrder, onNewOrder, onClose
 
       {/* MODAL DE CAJA DIARIA FLOTANTE EN TALLER */}
       {isDailyCashModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-[#121218] border border-zinc-700 rounded-2xl w-full max-w-5xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 animate-fadeIn">
+          <div className="bg-[#121218] border border-zinc-700 rounded-2xl w-full max-w-[96vw] overflow-hidden shadow-2xl flex flex-col max-h-[94vh]">
             <div className="p-4 border-b border-zinc-800 flex items-center justify-between bg-[#161620]">
               <div className="flex items-center gap-2.5">
                 <div className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-400">
