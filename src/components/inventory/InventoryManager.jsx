@@ -17,7 +17,11 @@ import {
   Barcode,
   Layers,
   ArrowUpDown,
-  FileSpreadsheet
+  FileSpreadsheet,
+  BarChart3,
+  Download,
+  Flame,
+  Calendar
 } from 'lucide-react';
 import { useData } from '../../context/DataContext';
 import { ACCESSORIES_CATEGORIES } from '../../data/accessoriesData';
@@ -27,6 +31,7 @@ import BulkImportModal from './BulkImportModal';
 export default function InventoryManager() {
   const { 
     inventory, 
+    sales = [],
     addProduct, 
     addMultipleProducts,
     updateProduct, 
@@ -36,6 +41,11 @@ export default function InventoryManager() {
   } = useData();
 
   const isLight = panelTheme === 'light';
+
+  // --- Vista activa: Catálogo o Reporte ---
+  const [activeView, setActiveView] = useState('catalog'); // 'catalog' | 'report'
+  const [reportPeriod, setReportPeriod] = useState('30d'); // '7d' | '30d' | 'thisMonth' | 'all'
+  const [includeLowStockInReport, setIncludeLowStockInReport] = useState(false);
 
   // --- Estados de Búsqueda y Filtros ---
   const [searchTerm, setSearchTerm] = useState('');
@@ -126,6 +136,170 @@ export default function InventoryManager() {
       outOfStockCount
     };
   }, [inventory]);
+
+  // --- REPORTE: PRODUCTOS MÁS VENDIDOS & SIN STOCK ---
+  const inventoryReport = useMemo(() => {
+    const now = new Date();
+    let cutoffMs = 0;
+    if (reportPeriod === '7d') {
+      cutoffMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+    } else if (reportPeriod === '30d') {
+      cutoffMs = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+    } else if (reportPeriod === 'thisMonth') {
+      cutoffMs = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).getTime();
+    }
+
+    // Mapas rápidos del inventario actual
+    const invById = new Map();
+    const invBySku = new Map();
+    const invByName = new Map();
+    (inventory || []).forEach(p => {
+      if (!p) return;
+      if (p.id !== undefined && p.id !== null) invById.set(String(p.id), p);
+      if (p.sku) invBySku.set(String(p.sku).toLowerCase().trim(), p);
+      if (p.name) invByName.set(String(p.name).toLowerCase().trim(), p);
+    });
+
+    const soldMap = new Map(); // key -> acumulado en el período
+    const allTimeDemandByInvId = new Map(); // inv.id -> unidades vendidas históricas
+
+    (sales || []).forEach(s => {
+      if (!s || s.isBudget || String(s.documentType || '').includes('nota_credito')) return;
+      const saleDateStr = s.createdAt || s.fecha;
+      const saleMs = saleDateStr ? new Date(saleDateStr).getTime() : 0;
+      const items = Array.isArray(s.items) ? s.items : [];
+
+      items.forEach(it => {
+        if (!it) return;
+        if (
+          it.isService === true ||
+          it.category === 'Servicio Técnico / Taller' ||
+          (it.name && it.name.startsWith('Reparación:'))
+        ) {
+          return;
+        }
+
+        const qty = Number(it.quantity) || 1;
+        const unitPrice = Number(it.price || 0);
+        const subtotal = unitPrice * qty;
+        const rawName = (it.name || it.title || 'Producto Mostrador').trim();
+        const rawSku = (it.sku || '').trim();
+
+        const matchedInv =
+          (it.productId !== undefined && invById.get(String(it.productId))) ||
+          (it.id !== undefined && invById.get(String(it.id))) ||
+          (rawSku && invBySku.get(rawSku.toLowerCase())) ||
+          invByName.get(rawName.toLowerCase()) ||
+          null;
+
+        if (matchedInv) {
+          const prevHist = allTimeDemandByInvId.get(String(matchedInv.id)) || 0;
+          allTimeDemandByInvId.set(String(matchedInv.id), prevHist + qty);
+        }
+
+        if (cutoffMs > 0 && (!saleMs || isNaN(saleMs) || saleMs < cutoffMs)) {
+          return;
+        }
+
+        const key = matchedInv
+          ? `inv_${matchedInv.id}`
+          : (rawSku ? `sku_${rawSku.toLowerCase()}` : `name_${rawName.toLowerCase()}`);
+
+        const current = soldMap.get(key) || {
+          key,
+          inventoryProduct: matchedInv,
+          name: matchedInv?.name || rawName,
+          sku: matchedInv?.sku || rawSku,
+          category: matchedInv?.category || it.category || 'Mostrador',
+          unitsSold: 0,
+          revenue: 0,
+          salesCount: 0,
+          lastSoldAt: saleDateStr || null,
+          currentStock: matchedInv ? (Number(matchedInv.stock) || 0) : null,
+          minStock: matchedInv ? (matchedInv.minStock ?? 3) : 3
+        };
+
+        current.unitsSold += qty;
+        current.revenue += subtotal;
+        current.salesCount += 1;
+        if (saleDateStr && (!current.lastSoldAt || new Date(saleDateStr) > new Date(current.lastSoldAt))) {
+          current.lastSoldAt = saleDateStr;
+        }
+        soldMap.set(key, current);
+      });
+    });
+
+    const topSelling = Array.from(soldMap.values()).sort(
+      (a, b) => b.unitsSold - a.unitsSold || b.revenue - a.revenue
+    );
+
+    const outOfStockProducts = (inventory || [])
+      .filter(p => {
+        const qty = Number(p.stock) || 0;
+        const min = p.minStock ?? 3;
+        return includeLowStockInReport ? qty <= min : qty <= 0;
+      })
+      .map(p => ({
+        ...p,
+        historicalSold: allTimeDemandByInvId.get(String(p.id)) || 0
+      }))
+      .sort((a, b) => (Number(a.stock) || 0) - (Number(b.stock) || 0) || b.historicalSold - a.historicalSold);
+
+    const totalUnitsSoldPeriod = topSelling.reduce((acc, x) => acc + x.unitsSold, 0);
+    const totalRevenuePeriod = topSelling.reduce((acc, x) => acc + x.revenue, 0);
+
+    return {
+      topSelling,
+      outOfStockProducts,
+      totalUnitsSoldPeriod,
+      totalRevenuePeriod
+    };
+  }, [inventory, sales, reportPeriod, includeLowStockInReport]);
+
+  // Exportar Reporte a CSV
+  const handleExportInventoryReportCSV = () => {
+    const lines = [];
+    lines.push('SECCION,RANK/ESTADO,PRODUCTO,SKU,CATEGORIA,UNIDADES_VENDIDAS,FACTURADO_ARS,STOCK_ACTUAL,COSTO_UNITARIO,PRECIO_VENTA');
+
+    inventoryReport.topSelling.forEach((item, idx) => {
+      lines.push([
+        'MAS_VENDIDO',
+        `#${idx + 1}`,
+        `"${(item.name || '').replace(/"/g, '""')}"`,
+        `"${(item.sku || '').replace(/"/g, '""')}"`,
+        `"${(item.category || '').replace(/"/g, '""')}"`,
+        item.unitsSold,
+        item.revenue,
+        item.currentStock !== null ? item.currentStock : 'N/A',
+        item.inventoryProduct?.costPrice || 0,
+        item.inventoryProduct?.price || 0
+      ].join(','));
+    });
+
+    inventoryReport.outOfStockProducts.forEach((p) => {
+      const estado = (Number(p.stock) || 0) <= 0 ? 'SIN_STOCK' : 'STOCK_BAJO';
+      lines.push([
+        'REPOSICION',
+        estado,
+        `"${(p.name || '').replace(/"/g, '""')}"`,
+        `"${(p.sku || '').replace(/"/g, '""')}"`,
+        `"${(p.category || '').replace(/"/g, '""')}"`,
+        p.historicalSold,
+        0,
+        Number(p.stock) || 0,
+        Number(p.costPrice) || 0,
+        Number(p.price) || 0
+      ].join(','));
+    });
+
+    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + lines.join('\n');
+    const link = document.createElement('a');
+    link.setAttribute('href', encodeURI(csvContent));
+    link.setAttribute('download', `montec_reporte_inventario_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
 
   // Abrir modal para crear
   const handleOpenCreateModal = () => {
@@ -232,6 +406,43 @@ export default function InventoryManager() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {/* Selector de Vista: Catálogo vs Reporte */}
+          <div className={`inline-flex p-1 rounded-xl border text-xs ${
+            isLight ? 'bg-slate-100 border-slate-200' : 'bg-zinc-900 border-zinc-800'
+          }`}>
+            <button
+              type="button"
+              onClick={() => setActiveView('catalog')}
+              className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeView === 'catalog'
+                  ? 'bg-[#FF5500] text-white shadow-sm'
+                  : (isLight ? 'text-slate-600 hover:text-slate-900' : 'text-zinc-400 hover:text-white')
+              }`}
+            >
+              <Boxes className="w-3.5 h-3.5" />
+              <span>Catálogo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('report')}
+              className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeView === 'report'
+                  ? 'bg-[#FF5500] text-white shadow-sm'
+                  : (isLight ? 'text-slate-600 hover:text-slate-900' : 'text-zinc-400 hover:text-white')
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>Reporte Ventas & Sin Stock</span>
+              {metrics.outOfStockCount > 0 && (
+                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-black ${
+                  activeView === 'report' ? 'bg-black/25 text-white' : 'bg-rose-500/20 text-rose-500'
+                }`}>
+                  {metrics.outOfStockCount}
+                </span>
+              )}
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setIsBulkImportOpen(true)}
@@ -335,6 +546,257 @@ export default function InventoryManager() {
         </div>
       </div>
 
+      {/* 3. VISTA REPORTE: MÁS VENDIDOS & SIN STOCK */}
+      {activeView === 'report' ? (
+        <div className="space-y-6">
+          {/* Barra superior del reporte */}
+          <div className={`p-4 rounded-2xl border flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+            isLight ? 'bg-white border-slate-200 shadow-xs' : 'bg-[#141417] border-zinc-800'
+          }`}>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`text-xs font-bold flex items-center gap-1.5 ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
+                <Calendar className="w-3.5 h-3.5 text-[#FF5500]" />
+                <span>Período Más Vendidos:</span>
+              </span>
+              {[
+                { id: '7d', label: 'Últimos 7 días' },
+                { id: '30d', label: 'Últimos 30 días' },
+                { id: 'thisMonth', label: 'Este Mes' },
+                { id: 'all', label: 'Todo el Historial' }
+              ].map(p => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setReportPeriod(p.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    reportPeriod === p.id
+                      ? 'bg-[#FF5500] text-white border-[#FF5500]'
+                      : (isLight
+                          ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                          : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:bg-zinc-800')
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExportInventoryReportCSV}
+              className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                isLight
+                  ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                  : 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:bg-zinc-800'
+              }`}
+            >
+              <Download className="w-3.5 h-3.5 text-[#FF5500]" />
+              <span>Exportar Reporte (CSV / Excel)</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+            {/* BLOQUE A: PRODUCTOS MÁS VENDIDOS */}
+            <div className={`border rounded-2xl overflow-hidden shadow-xs ${
+              isLight ? 'bg-white border-slate-200' : 'bg-[#141417] border-zinc-800'
+            }`}>
+              <div className={`p-4 border-b flex items-center justify-between gap-2 ${
+                isLight ? 'border-slate-200 bg-slate-50/70' : 'border-zinc-800 bg-zinc-900/60'
+              }`}>
+                <div className="flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-[#FF5500]" />
+                  <h3 className={`text-sm font-black uppercase tracking-wider ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                    Productos Más Vendidos ({inventoryReport.topSelling.length})
+                  </h3>
+                </div>
+                <span className="text-xs font-mono font-bold text-emerald-500">
+                  {inventoryReport.totalUnitsSoldPeriod} u. · ${inventoryReport.totalRevenuePeriod.toLocaleString('es-AR')}
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className={`border-b ${
+                      isLight ? 'bg-slate-50 border-slate-200 text-slate-600' : 'bg-zinc-950/60 border-zinc-800 text-zinc-400'
+                    }`}>
+                      <th className="py-2.5 px-3 font-bold text-[10px] uppercase">#</th>
+                      <th className="py-2.5 px-3 font-bold text-[10px] uppercase">Producto</th>
+                      <th className="py-2.5 px-3 font-bold text-[10px] uppercase text-center">Vendidos</th>
+                      <th className="py-2.5 px-3 font-bold text-[10px] uppercase text-right">Facturado</th>
+                      <th className="py-2.5 px-3 font-bold text-[10px] uppercase text-center">Stock Hoy</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-700/20">
+                    {inventoryReport.topSelling.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-10 text-center text-zinc-500 italic">
+                          No hay ventas de productos registradas en este período.
+                        </td>
+                      </tr>
+                    ) : (
+                      inventoryReport.topSelling.map((item, idx) => {
+                        const isOut = item.currentStock !== null && item.currentStock <= 0;
+                        const isLow = item.currentStock !== null && item.currentStock > 0 && item.currentStock <= item.minStock;
+                        return (
+                          <tr key={item.key} className="hover:bg-zinc-500/5 transition-colors">
+                            <td className="py-3 px-3 font-mono font-black text-[#FF5500]">
+                              #{idx + 1}
+                            </td>
+                            <td className="py-3 px-3">
+                              <div className={`font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                                {item.name}
+                              </div>
+                              <div className="text-[10px] text-zinc-400 mt-0.5">
+                                {item.sku ? `SKU: ${item.sku} · ` : ''}
+                                {item.lastSoldAt
+                                  ? `Últ. venta: ${new Date(item.lastSoldAt).toLocaleDateString('es-AR')}`
+                                  : item.category}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              <span className="px-2 py-0.5 rounded-lg bg-[#FF5500]/15 text-[#FF5500] border border-[#FF5500]/30 font-mono font-black">
+                                {item.unitsSold} u.
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono font-bold text-emerald-500 whitespace-nowrap">
+                              ${Number(item.revenue || 0).toLocaleString('es-AR')}
+                            </td>
+                            <td className="py-3 px-3 text-center whitespace-nowrap">
+                              {item.currentStock === null ? (
+                                <span className="text-[10px] text-zinc-500">Sin vincular</span>
+                              ) : (
+                                <span className={`px-2 py-0.5 rounded-lg text-[11px] font-mono font-bold border ${
+                                  isOut
+                                    ? 'bg-rose-500/20 text-rose-500 border-rose-500/30'
+                                    : isLow
+                                      ? 'bg-amber-500/20 text-amber-500 border-amber-500/30'
+                                      : 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                                }`}>
+                                  {isOut ? '0 (Sin stock)' : `${item.currentStock} u.`}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* BLOQUE B: PRODUCTOS SIN STOCK (REPOSICIÓN) */}
+            <div className={`border rounded-2xl overflow-hidden shadow-xs ${
+              isLight ? 'bg-white border-slate-200' : 'bg-[#141417] border-zinc-800'
+            }`}>
+              <div className={`p-4 border-b flex flex-wrap items-center justify-between gap-2 ${
+                isLight ? 'border-slate-200 bg-rose-50/60' : 'border-zinc-800 bg-rose-950/20'
+              }`}>
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-500" />
+                  <h3 className={`text-sm font-black uppercase tracking-wider ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                    {includeLowStockInReport ? 'Sin Stock & Stock Bajo' : 'Productos Sin Stock'} ({inventoryReport.outOfStockProducts.length})
+                  </h3>
+                </div>
+
+                <label className={`flex items-center gap-1.5 text-xs cursor-pointer select-none ${
+                  isLight ? 'text-slate-700' : 'text-zinc-300'
+                }`}>
+                  <input
+                    type="checkbox"
+                    checked={includeLowStockInReport}
+                    onChange={(e) => setIncludeLowStockInReport(e.target.checked)}
+                    className="rounded border-zinc-600 text-[#FF5500] focus:ring-0 w-3.5 h-3.5 cursor-pointer"
+                  />
+                  <span>Incluir stock bajo mínimo</span>
+                </label>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className={`border-b ${
+                      isLight ? 'bg-slate-50 border-slate-200 text-slate-600' : 'bg-zinc-950/60 border-zinc-800 text-zinc-400'
+                    }`}>
+                      <th className="py-2.5 px-3 font-bold text-[10px] uppercase">Producto & SKU</th>
+                      <th className="py-2.5 px-3 font-bold text-[10px] uppercase text-center">Stock</th>
+                      <th className="py-2.5 px-3 font-bold text-[10px] uppercase text-center">Hist. Ventas</th>
+                      <th className="py-2.5 px-3 font-bold text-[10px] uppercase text-right">Costo ($)</th>
+                      <th className="py-2.5 px-3 font-bold text-[10px] uppercase text-center">Reponer</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-700/20">
+                    {inventoryReport.outOfStockProducts.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-10 text-center text-emerald-500 font-semibold">
+                          ¡Excelente! No tenés productos agotados en este momento.
+                        </td>
+                      </tr>
+                    ) : (
+                      inventoryReport.outOfStockProducts.map((prod) => {
+                        const isOut = (Number(prod.stock) || 0) <= 0;
+                        return (
+                          <tr key={prod.id} className="hover:bg-zinc-500/5 transition-colors">
+                            <td className="py-3 px-3">
+                              <div className={`font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                                {prod.name}
+                              </div>
+                              <div className="text-[10px] text-zinc-400 font-mono mt-0.5">
+                                {prod.sku || 'Sin SKU'} · {prod.category}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 text-center whitespace-nowrap">
+                              <span className={`px-2 py-0.5 rounded-lg text-[11px] font-mono font-black border ${
+                                isOut
+                                  ? 'bg-rose-500/20 text-rose-500 border-rose-500/30'
+                                  : 'bg-amber-500/20 text-amber-500 border-amber-500/30'
+                              }`}>
+                                {Number(prod.stock) || 0} / mín {prod.minStock ?? 3}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-center font-mono font-bold text-zinc-300">
+                              {prod.historicalSold > 0 ? `${prod.historicalSold} u.` : '—'}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono text-zinc-400 whitespace-nowrap">
+                              ${Number(prod.costPrice || 0).toLocaleString('es-AR')}
+                            </td>
+                            <td className="py-3 px-3 text-center whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => updateProductStock(prod.id, 1, true)}
+                                  className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-500 border border-emerald-500/30 font-bold text-[11px] cursor-pointer"
+                                  title="Sumar 1 unidad al stock"
+                                >
+                                  +1
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditModal(prod)}
+                                  className={`p-1.5 rounded-lg border cursor-pointer ${
+                                    isLight
+                                      ? 'border-slate-300 text-slate-600 hover:bg-slate-100'
+                                      : 'border-zinc-700 text-zinc-300 hover:bg-zinc-800'
+                                  }`}
+                                  title="Editar stock y datos"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+      <>
       {/* 3. BARRA DE HERRAMIENTAS Y BÚSQUEDA */}
       <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 ${
         isLight ? 'bg-white border-slate-200 shadow-xs' : 'bg-[#141417] border-zinc-800'
@@ -583,6 +1045,8 @@ export default function InventoryManager() {
           </table>
         </div>
       </div>
+      </>
+      )}
 
       {/* 5. MODAL DE ALTA / EDICIÓN DE PRODUCTO */}
       {isModalOpen && (

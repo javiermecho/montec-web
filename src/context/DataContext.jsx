@@ -2917,6 +2917,8 @@ export function DataProvider({ children }) {
     let productsBank = 0;
     let productsCard = 0;
     let productsSalesCount = 0;
+    const soldProductsInPeriod = [];
+    const invoicesInPeriod = [];
 
     // Mapa rápido de costos de inventario para lookup de CMV
     const inventoryCostMap = new Map();
@@ -2933,19 +2935,27 @@ export function DataProvider({ children }) {
       const sDate = s.createdAt || s.fecha;
       if (!isTimestampInPeriod(sDate)) return;
 
+      const docNumber = s.documentNumber || s.ticketNumber || `#VENTA-${s.id}`;
+      const docType = s.documentType || 'ticket_x';
+      const customerName = s.customer?.name || s.customerName || 'Consumidor Final';
+      const paymentMethod = s.paymentMethod || 'Efectivo';
+
       let saleHasProducts = false;
+      let saleHasServices = false;
       const items = Array.isArray(s.items) ? s.items : [];
 
       if (items.length > 0) {
-        items.forEach(it => {
+        items.forEach((it, idx) => {
           // Si el ítem es servicio técnico de taller, se excluye de la venta de productos comerciales
           if (it.isService === true || it.category === 'Servicio Técnico / Taller' || (it.name && it.name.startsWith('Reparación:'))) {
+            saleHasServices = true;
             return;
           }
 
           saleHasProducts = true;
           const qty = Number(it.quantity) || 1;
-          const itemPrice = Number(it.price || 0) * qty;
+          const unitPrice = Number(it.price || 0);
+          const itemPrice = unitPrice * qty;
           productsRevenue += itemPrice;
 
           // Calcular CMV del producto
@@ -2953,17 +2963,92 @@ export function DataProvider({ children }) {
           if (unitCost <= 0) {
             const bySku = it.sku ? inventoryCostMap.get(String(it.sku).toLowerCase()) : null;
             const byId = it.id ? inventoryCostMap.get(String(it.id)) : null;
-            unitCost = bySku || byId || (it.price ? Math.round(Number(it.price) * 0.45) : 0);
+            unitCost = bySku || byId || (unitPrice ? Math.round(unitPrice * 0.45) : 0);
           }
-          productsCost += (unitCost * qty);
+          const totalCost = unitCost * qty;
+          productsCost += totalCost;
+
+          const itemNetProfit = itemPrice - totalCost;
+          const itemMarginPct = itemPrice > 0 ? Math.round((itemNetProfit / itemPrice) * 100) : 0;
+
+          soldProductsInPeriod.push({
+            id: `${s.id}_${idx}`,
+            saleId: s.id,
+            date: sDate,
+            documentNumber: docNumber,
+            documentType: docType,
+            cae: s.cae || null,
+            customerName,
+            paymentMethod,
+            productName: it.name || it.title || 'Producto Mostrador',
+            sku: it.sku || '',
+            category: it.category || 'Mostrador',
+            quantity: qty,
+            unitPrice,
+            subtotal: itemPrice,
+            unitCost,
+            totalCost,
+            netProfit: itemNetProfit,
+            marginPercent: itemMarginPct
+          });
         });
       } else {
         // Venta sin desglose de ítems (venta directa)
         saleHasProducts = true;
         const totalAmt = Number(s.total || 0);
+        const estCost = Math.round(totalAmt * 0.45);
         productsRevenue += totalAmt;
-        productsCost += Math.round(totalAmt * 0.45);
+        productsCost += estCost;
+
+        const itemNetProfit = totalAmt - estCost;
+        const itemMarginPct = totalAmt > 0 ? Math.round((itemNetProfit / totalAmt) * 100) : 0;
+
+        soldProductsInPeriod.push({
+          id: `${s.id}_direct`,
+          saleId: s.id,
+          date: sDate,
+          documentNumber: docNumber,
+          documentType: docType,
+          cae: s.cae || null,
+          customerName,
+          paymentMethod,
+          productName: s.notes || 'Venta Directa Mostrador',
+          sku: '',
+          category: 'Mostrador',
+          quantity: 1,
+          unitPrice: totalAmt,
+          subtotal: totalAmt,
+          unitCost: estCost,
+          totalCost: estCost,
+          netProfit: itemNetProfit,
+          marginPercent: itemMarginPct
+        });
       }
+
+      // Registrar factura / comprobante del período
+      const itemsSummary = items.length > 0
+        ? items.map(it => `${Number(it.quantity) || 1}x ${it.name || it.title || 'Ítem'}`).join(' · ')
+        : (s.notes || 'Venta directa mostrador');
+
+      invoicesInPeriod.push({
+        id: s.id,
+        date: sDate,
+        documentNumber: docNumber,
+        documentType: docType,
+        documentStatus: s.documentStatus || 'emitido',
+        cae: s.cae || null,
+        caeVto: s.caeVto || null,
+        isBudget: Boolean(s.isBudget),
+        orderRef: s.orderRef || null,
+        customerName,
+        customerDoc: s.customer?.docNumber ? `${s.customer?.docType || 'DNI'} ${s.customer.docNumber}` : '',
+        paymentMethod,
+        itemsCount: items.reduce((acc, it) => acc + (Number(it.quantity) || 1), 0) || 1,
+        itemsSummary,
+        hasProducts: saleHasProducts,
+        hasServices: saleHasServices,
+        total: Number(s.total || 0)
+      });
 
       if (saleHasProducts) {
         productsSalesCount++;
@@ -2980,6 +3065,9 @@ export function DataProvider({ children }) {
         }
       }
     });
+
+    soldProductsInPeriod.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+    invoicesInPeriod.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
 
     const productsNetProfit = productsRevenue - productsCost;
     const productsMarginPercent = productsRevenue > 0 ? Number(((productsNetProfit / productsRevenue) * 100).toFixed(1)) : 0;
@@ -3088,7 +3176,8 @@ export function DataProvider({ children }) {
         netProfit: productsNetProfit,
         marginPercent: productsMarginPercent,
         salesCount: productsSalesCount,
-        count: productsSalesCount
+        count: productsSalesCount,
+        soldProducts: soldProductsInPeriod
       },
       salesProfitability: {
         revenue: productsRevenue,
@@ -3097,8 +3186,10 @@ export function DataProvider({ children }) {
         netProfit: productsNetProfit,
         marginPercent: productsMarginPercent,
         salesCount: productsSalesCount,
-        count: productsSalesCount
+        count: productsSalesCount,
+        soldProducts: soldProductsInPeriod
       },
+      invoices: invoicesInPeriod,
       // 3. Gastos Operativos
       operationalExpenses: expensesTotal,
       finalNetPocketProfit: finalNetProfit,

@@ -137,7 +137,8 @@ export default function MonthlyBalanceTab() {
       expenses: { total: 0, count: 0, byCategory: [] },
       cashBreakdown: { incomeCash: 0, incomeBank: 0, expenseCash: 0, expenseBank: 0, cashOnHand: 0, bankBalance: 0, netTotal: 0 },
       repairsProfitability: { revenue: 0, partsCost: 0, netProfit: 0, marginPercent: 0, count: 0, deliveredOrders: [] },
-      salesProfitability: { revenue: 0, cogs: 0, cost: 0, netProfit: 0, marginPercent: 0, count: 0 },
+      salesProfitability: { revenue: 0, cogs: 0, cost: 0, netProfit: 0, marginPercent: 0, count: 0, soldProducts: [] },
+      invoices: [],
       operationalExpenses: 0,
       finalNetPocketProfit: 0,
       netBalance: 0
@@ -167,8 +168,10 @@ export default function MonthlyBalanceTab() {
         cost: Number(sal.cogs ?? sal.cost ?? 0),
         netProfit: Number(sal.netProfit || 0),
         marginPercent: Number(sal.marginPercent || 0),
-        count: Number(sal.count ?? sal.salesCount ?? 0)
+        count: Number(sal.count ?? sal.salesCount ?? 0),
+        soldProducts: Array.isArray(sal.soldProducts) ? sal.soldProducts : []
       },
+      invoices: Array.isArray(raw.invoices) ? raw.invoices : [],
       operationalExpenses: Number(raw.operationalExpenses ?? exec.operatingExpenses ?? exp.total ?? 0),
       finalNetPocketProfit: Number(raw.finalNetPocketProfit ?? exec.finalNetProfit ?? raw.netBalance ?? 0),
       expenses: {
@@ -201,6 +204,11 @@ export default function MonthlyBalanceTab() {
   // Filtros de la tabla de reparaciones entregadas
   const [repairSearch, setRepairSearch] = useState('');
   const [onlyZeroCostRepairs, setOnlyZeroCostRepairs] = useState(false);
+
+  // Filtros del detalle de productos vendidos y facturas del período
+  const [salesDetailTab, setSalesDetailTab] = useState('products'); // 'products' | 'invoices'
+  const [salesDetailSearch, setSalesDetailSearch] = useState('');
+  const [onlyFiscalInvoices, setOnlyFiscalInvoices] = useState(false);
 
   // Estados de edición in-line de costos de repuesto
   const [inlineEditingOrderId, setInlineEditingOrderId] = useState(null);
@@ -292,6 +300,57 @@ export default function MonthlyBalanceTab() {
       return true;
     });
   }, [summary.repairsProfitability?.deliveredOrders, onlyZeroCostRepairs, repairSearch]);
+
+  // Lista de productos vendidos filtrados en el período
+  const filteredSoldProducts = useMemo(() => {
+    const list = summary.salesProfitability?.soldProducts || [];
+    if (!salesDetailSearch.trim()) return list;
+    const q = salesDetailSearch.toLowerCase().trim();
+    return list.filter(p =>
+      (p.productName || '').toLowerCase().includes(q) ||
+      (p.sku || '').toLowerCase().includes(q) ||
+      (p.documentNumber || '').toLowerCase().includes(q) ||
+      (p.customerName || '').toLowerCase().includes(q) ||
+      (p.paymentMethod || '').toLowerCase().includes(q)
+    );
+  }, [summary.salesProfitability?.soldProducts, salesDetailSearch]);
+
+  // Lista de facturas / comprobantes filtrados en el período
+  const filteredInvoices = useMemo(() => {
+    const list = summary.invoices || [];
+    return list.filter(inv => {
+      if (onlyFiscalInvoices) {
+        const isFiscal = Boolean(inv.cae) || ['factura_a', 'factura_b', 'factura_c', 'nota_credito_a', 'nota_credito_b', 'nota_credito_c'].includes(inv.documentType);
+        if (!isFiscal) return false;
+      }
+      if (!salesDetailSearch.trim()) return true;
+      const q = salesDetailSearch.toLowerCase().trim();
+      return (
+        (inv.documentNumber || '').toLowerCase().includes(q) ||
+        (inv.documentType || '').toLowerCase().includes(q) ||
+        (inv.customerName || '').toLowerCase().includes(q) ||
+        (inv.itemsSummary || '').toLowerCase().includes(q) ||
+        (inv.cae || '').toLowerCase().includes(q) ||
+        (inv.orderRef || '').toLowerCase().includes(q)
+      );
+    });
+  }, [summary.invoices, onlyFiscalInvoices, salesDetailSearch]);
+
+  const formatDocTypeLabel = (docType) => {
+    const map = {
+      factura_a: 'Factura A',
+      factura_b: 'Factura B',
+      factura_c: 'Factura C',
+      nota_credito_a: 'Nota Créd. A',
+      nota_credito_b: 'Nota Créd. B',
+      nota_credito_c: 'Nota Créd. C',
+      ticket_x: 'Ticket X',
+      recibo: 'Recibo',
+      remito: 'Remito',
+      presupuesto: 'Presupuesto'
+    };
+    return map[docType] || (docType || 'Comprobante').toUpperCase();
+  };
 
   // Guardar costo in-line en la tabla de reparaciones
   const handleSaveInlinePartCost = async (orderId) => {
@@ -944,6 +1003,326 @@ export default function MonthlyBalanceTab() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* ══════════════════════════════════════════════════════════════ */}
+      {/* 3B. DETALLE DE PRODUCTOS VENDIDOS & FACTURAS DEL PERÍODO     */}
+      {/* ══════════════════════════════════════════════════════════════ */}
+      <div className={`p-5 rounded-2xl border transition-all ${
+        isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-zinc-900/90 border-zinc-800'
+      }`}>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <ShoppingBag className="w-4 h-4 text-purple-400" />
+              <h4 className={`text-sm font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-zinc-100'}`}>
+                Detalle de Ventas de Productos & Facturas
+              </h4>
+            </div>
+
+            {/* Pestañas Productos vs Facturas */}
+            <div className={`inline-flex p-1 rounded-xl border text-xs ${
+              isLight ? 'bg-slate-100 border-slate-200' : 'bg-zinc-950 border-zinc-800'
+            }`}>
+              <button
+                type="button"
+                onClick={() => setSalesDetailTab('products')}
+                className={`px-3 py-1 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  salesDetailTab === 'products'
+                    ? 'bg-purple-600 text-white shadow-sm'
+                    : (isLight ? 'text-slate-600 hover:text-slate-900' : 'text-zinc-400 hover:text-white')
+                }`}
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>Productos Vendidos ({filteredSoldProducts.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSalesDetailTab('invoices')}
+                className={`px-3 py-1 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  salesDetailTab === 'invoices'
+                    ? 'bg-[#FF5500] text-white shadow-sm'
+                    : (isLight ? 'text-slate-600 hover:text-slate-900' : 'text-zinc-400 hover:text-white')
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Facturas / Comprobantes ({filteredInvoices.length})</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {salesDetailTab === 'invoices' && (
+              <label className={`flex items-center gap-1.5 text-xs cursor-pointer select-none border px-2.5 py-1.5 rounded-xl ${
+                isLight ? 'bg-slate-50 border-slate-200 text-slate-700' : 'bg-zinc-800/50 border-zinc-700/60 text-zinc-300 hover:text-white'
+              }`}>
+                <input
+                  type="checkbox"
+                  checked={onlyFiscalInvoices}
+                  onChange={(e) => setOnlyFiscalInvoices(e.target.checked)}
+                  className="rounded border-zinc-700 text-[#FF5500] focus:ring-0 w-3.5 h-3.5 cursor-pointer"
+                />
+                <span>Solo Fiscales (CAE / ARCA)</span>
+              </label>
+            )}
+
+            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs ${
+              isLight ? 'bg-slate-50 border-slate-200' : 'bg-zinc-950 border-zinc-700/80'
+            }`}>
+              <Search className="w-3.5 h-3.5 text-zinc-400" />
+              <input
+                type="text"
+                value={salesDetailSearch}
+                onChange={(e) => setSalesDetailSearch(e.target.value)}
+                placeholder={salesDetailTab === 'products' ? 'Buscar producto, SKU, factura...' : 'Buscar N° factura, cliente, CAE...'}
+                className={`bg-transparent focus:outline-none w-52 ${isLight ? 'text-slate-800' : 'text-white'}`}
+              />
+              {salesDetailSearch && (
+                <button type="button" onClick={() => setSalesDetailSearch('')} className="text-zinc-400 hover:text-white">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* TAB 1: PRODUCTOS VENDIDOS */}
+        {salesDetailTab === 'products' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className={`border-b ${isLight ? 'border-slate-200 bg-slate-50/50 text-slate-500' : 'border-zinc-800 bg-zinc-950/60 text-zinc-400'}`}>
+                  <th className="py-2.5 px-3 font-semibold">Fecha & Comprobante</th>
+                  <th className="py-2.5 px-3 font-semibold">Producto Vendido</th>
+                  <th className="py-2.5 px-3 font-semibold text-center">Cant.</th>
+                  <th className="py-2.5 px-3 font-semibold">Medio de Pago</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Facturado</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Costo (CMV)</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Ganancia</th>
+                  <th className="py-2.5 px-3 font-semibold text-center">Margen</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-800/60">
+                {filteredSoldProducts.length === 0 ? (
+                  <tr>
+                    <td colSpan="8" className="py-8 text-center text-zinc-500">
+                      No se registraron productos vendidos en este período.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredSoldProducts.map((item) => (
+                    <tr
+                      key={item.id}
+                      className={`transition-colors ${isLight ? 'hover:bg-slate-50' : 'hover:bg-zinc-800/40'}`}
+                    >
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div className="font-mono font-bold text-purple-400">{item.documentNumber}</div>
+                        <div className="text-[10px] text-zinc-400 flex items-center gap-1 mt-0.5">
+                          <Calendar className="w-3 h-3" />
+                          <span>
+                            {item.date
+                              ? new Date(item.date).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })
+                              : '-'}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-3">
+                        <div className={`font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                          {item.productName}
+                        </div>
+                        <div className="text-[10px] text-zinc-400 mt-0.5">
+                          {item.customerName}
+                          {item.sku ? ` · SKU: ${item.sku}` : ''}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-3 text-center font-mono font-bold">
+                        {item.quantity}
+                      </td>
+
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span className={`text-[11px] px-2 py-0.5 rounded-lg border ${
+                          isLight ? 'bg-slate-100 border-slate-200 text-slate-700' : 'bg-zinc-950 border-zinc-800 text-zinc-300'
+                        }`}>
+                          {item.paymentMethod}
+                        </span>
+                      </td>
+
+                      <td className="py-3 px-3 text-right font-mono font-bold whitespace-nowrap">
+                        ${Number(item.subtotal || 0).toLocaleString('es-AR')}
+                      </td>
+
+                      <td className="py-3 px-3 text-right font-mono font-semibold text-rose-400 whitespace-nowrap">
+                        -${Number(item.totalCost || 0).toLocaleString('es-AR')}
+                      </td>
+
+                      <td className="py-3 px-3 text-right font-mono font-bold whitespace-nowrap">
+                        <span className={item.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                          ${Number(item.netProfit || 0).toLocaleString('es-AR')}
+                        </span>
+                      </td>
+
+                      <td className="py-3 px-3 text-center font-mono font-bold whitespace-nowrap">
+                        <span className={item.marginPercent >= 40 ? 'text-emerald-400' : item.marginPercent > 0 ? 'text-amber-400' : 'text-rose-400'}>
+                          {item.marginPercent}%
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+              {filteredSoldProducts.length > 0 && (
+                <tfoot>
+                  <tr className={`border-t-2 font-mono font-black ${
+                    isLight ? 'border-slate-300 bg-slate-50 text-slate-900' : 'border-zinc-700 bg-zinc-950/80 text-white'
+                  }`}>
+                    <td colSpan="2" className="py-2.5 px-3 text-xs uppercase font-sans">
+                      Totales ({filteredSoldProducts.length} ítems)
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      {filteredSoldProducts.reduce((acc, p) => acc + (Number(p.quantity) || 1), 0)}
+                    </td>
+                    <td className="py-2.5 px-3" />
+                    <td className="py-2.5 px-3 text-right">
+                      ${filteredSoldProducts.reduce((acc, p) => acc + Number(p.subtotal || 0), 0).toLocaleString('es-AR')}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-rose-400">
+                      -${filteredSoldProducts.reduce((acc, p) => acc + Number(p.totalCost || 0), 0).toLocaleString('es-AR')}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-emerald-400">
+                      ${filteredSoldProducts.reduce((acc, p) => acc + Number(p.netProfit || 0), 0).toLocaleString('es-AR')}
+                    </td>
+                    <td className="py-2.5 px-3 text-center" />
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
+
+        {/* TAB 2: FACTURAS Y COMPROBANTES EMITIDOS */}
+        {salesDetailTab === 'invoices' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className={`border-b ${isLight ? 'border-slate-200 bg-slate-50/50 text-slate-500' : 'border-zinc-800 bg-zinc-950/60 text-zinc-400'}`}>
+                  <th className="py-2.5 px-3 font-semibold">Comprobante & Fecha</th>
+                  <th className="py-2.5 px-3 font-semibold">Cliente</th>
+                  <th className="py-2.5 px-3 font-semibold">Detalle Facturado</th>
+                  <th className="py-2.5 px-3 font-semibold">Estado / ARCA CAE</th>
+                  <th className="py-2.5 px-3 font-semibold">Pago</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-800/60">
+                {filteredInvoices.length === 0 ? (
+                  <tr>
+                    <td colSpan="6" className="py-8 text-center text-zinc-500">
+                      No se encontraron facturas ni comprobantes en este período.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredInvoices.map((inv) => {
+                    const isFiscal = Boolean(inv.cae) || ['factura_a', 'factura_b', 'factura_c'].includes(inv.documentType);
+                    const isCreditNote = String(inv.documentType || '').includes('nota_credito');
+                    return (
+                      <tr
+                        key={inv.id}
+                        className={`transition-colors ${isLight ? 'hover:bg-slate-50' : 'hover:bg-zinc-800/40'}`}
+                      >
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                              isCreditNote
+                                ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                                : isFiscal
+                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                : 'bg-zinc-500/15 text-zinc-300 border-zinc-600/40'
+                            }`}>
+                              {formatDocTypeLabel(inv.documentType)}
+                            </span>
+                            <span className="font-mono font-bold text-[#FF5500]">{inv.documentNumber}</span>
+                          </div>
+                          <div className="text-[10px] text-zinc-400 flex items-center gap-1 mt-1">
+                            <Calendar className="w-3 h-3" />
+                            <span>
+                              {inv.date
+                                ? new Date(inv.date).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })
+                                : '-'}
+                            </span>
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3">
+                          <div className={`font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                            {inv.customerName}
+                          </div>
+                          <div className="text-[10px] text-zinc-400 mt-0.5">
+                            {inv.customerDoc || 'Consumidor Final'}
+                            {inv.orderRef ? ` · Orden ${inv.orderRef}` : ''}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3 max-w-sm">
+                          <div className={`text-xs line-clamp-2 ${isLight ? 'text-slate-700' : 'text-zinc-300'}`} title={inv.itemsSummary}>
+                            {inv.itemsSummary}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {inv.cae ? (
+                            <div>
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400">
+                                <CheckCircle2 className="w-3 h-3" />
+                                CAE: <span className="font-mono">{inv.cae}</span>
+                              </span>
+                              {inv.caeVto && (
+                                <div className="text-[10px] text-zinc-500">Vto: {inv.caeVto}</div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[10px] text-zinc-400">
+                              {inv.isBudget ? 'Presupuesto' : 'Comprobante interno'}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className={`text-[11px] px-2 py-0.5 rounded-lg border ${
+                            isLight ? 'bg-slate-100 border-slate-200 text-slate-700' : 'bg-zinc-950 border-zinc-800 text-zinc-300'
+                          }`}>
+                            {inv.paymentMethod}
+                          </span>
+                        </td>
+
+                        <td className={`py-3 px-3 text-right font-mono font-black whitespace-nowrap ${
+                          isCreditNote ? 'text-rose-400' : (isLight ? 'text-slate-900' : 'text-white')
+                        }`}>
+                          {isCreditNote ? '-' : ''}${Math.abs(Number(inv.total || 0)).toLocaleString('es-AR')}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+              {filteredInvoices.length > 0 && (
+                <tfoot>
+                  <tr className={`border-t-2 font-mono font-black ${
+                    isLight ? 'border-slate-300 bg-slate-50 text-slate-900' : 'border-zinc-700 bg-zinc-950/80 text-white'
+                  }`}>
+                    <td colSpan="5" className="py-2.5 px-3 text-xs uppercase font-sans">
+                      Total Facturado ({filteredInvoices.length} comprobantes)
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-[#FF5500]">
+                      ${filteredInvoices.reduce((acc, inv) => acc + Number(inv.total || 0), 0).toLocaleString('es-AR')}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
       </div>
 
       {/* ══════════════════════════════════════════════════════════════ */}
