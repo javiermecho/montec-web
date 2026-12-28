@@ -180,9 +180,24 @@
   color: #e4e4e7 !important;
 }
 
-.montec-panel-light header button[class*="bg-zinc-900"]:hover,
-.montec-panel-light .cockpit-header button[class*="bg-zinc-900"]:hover {
+.montec-panel-light header button[class*="bg-zinc-800"],
+.montec-panel-light .cockpit-header button[class*="bg-zinc-800"] {
   background-color: #27272a !important;
+  border-color: #52525b !important;
+  color: #ffffff !important;
+}
+
+.montec-panel-light header button[class*="bg-zinc-900"]:hover,
+.montec-panel-light .cockpit-header button[class*="bg-zinc-900"]:hover,
+.montec-panel-light header button[class*="bg-zinc-800"]:hover,
+.montec-panel-light .cockpit-header button[class*="bg-zinc-800"]:hover {
+  background-color: #3f3f46 !important;
+  color: #ffffff !important;
+}
+
+.montec-panel-light header button[class*="hover:bg-rose-600"]:hover {
+  background-color: #e11d48 !important;
+  border-color: #f43f5e !important;
   color: #ffffff !important;
 }
 

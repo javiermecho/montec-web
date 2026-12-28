@@ -884,7 +884,7 @@ export default function RepairOrderReceiver({ forceOpen = false, onClose = null 
                 logoutEmployee();
               }
             }}
-            className="p-2 rounded-xl border border-zinc-800 text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+            className="p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 hover:text-white transition-colors cursor-pointer"
             title="Bloquear Terminal"
           >
             <Lock className="w-4 h-4" />
@@ -893,10 +893,11 @@ export default function RepairOrderReceiver({ forceOpen = false, onClose = null 
           <button
             type="button"
             onClick={handleClose}
-            className="p-2 rounded-xl border border-zinc-800 text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+            className="p-2 rounded-xl bg-zinc-800 hover:bg-rose-600 border border-zinc-600 hover:border-rose-500 text-white transition-colors cursor-pointer"
             title="Cerrar ventana de mostrador"
+            aria-label="Cerrar ventana de mostrador"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4 stroke-[2.5]" />
           </button>
         </div>
       </header>
