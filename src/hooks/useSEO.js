@@ -5,8 +5,9 @@ import { useEffect } from 'react';
  * Evita penalizaciones y advertencias de "Página alternativa con etiqueta canónica adecuada"
  * en Google Search Console.
  */
-export function useSEO({ title, description, canonical, noindex = false }) {
+export function useSEO({ title, description, canonical, noindex = false, enabled = true }) {
   useEffect(() => {
+    if (!enabled) return;
     // 1. Título de la pestaña y motor de búsqueda
     if (title) {
       document.title = title;
@@ -50,5 +51,5 @@ export function useSEO({ title, description, canonical, noindex = false }) {
         ogUrl.setAttribute('content', canonical);
       }
     }
-  }, [title, description, canonical, noindex]);
+  }, [title, description, canonical, noindex, enabled]);
 }

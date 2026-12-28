@@ -51,7 +51,7 @@ export default function AdsHardwareLandingPage({ onNavigateHome }) {
     'https://maps.app.goo.gl/83JQkwGBdY3tLGtd7';
 
   const weekdaysLabel = businessConfig?.hours?.weekdaysLabel || 'Lunes a Viernes';
-  const weekdaysTime = businessConfig?.hours?.weekdaysTime || '09:30 a 19:00 hs';
+  const weekdaysTime = businessConfig?.hours?.weekdaysTime || '10:00 a 18:00 hs';
   const saturdayLabel = businessConfig?.hours?.saturdayLabel || 'Sábados';
   const saturdayTime = businessConfig?.hours?.saturdayTime || '10:00 a 14:00 hs';
 
@@ -82,14 +82,14 @@ export default function AdsHardwareLandingPage({ onNavigateHome }) {
     {
       icon: BatteryCharging,
       title: 'Recambio de Baterías',
-      desc: 'Baterías nuevas selladas e instalación física segura con control de consumo y carga en laboratorio.',
+      desc: 'Baterías nuevas selladas e instalación física segura con control de consumo y carga en nuestro local.',
       tag: 'Garantía escrita'
     },
     {
       icon: Zap,
       title: 'Pines y Placas de Carga',
-      desc: 'Reemplazo físico de conectores USB-C, Lightning, subplacas de carga y flex de alimentación.',
-      tag: 'Microsoldadura'
+      desc: 'Reemplazo físico de conectores USB-C, pines de carga, subplacas y flex de alimentación.',
+      tag: 'Conectores nuevos'
     },
     {
       icon: ShoppingBag,
@@ -104,14 +104,9 @@ export default function AdsHardwareLandingPage({ onNavigateHome }) {
       {/* Cabecera minimalista sin distracciones ni enlaces a secciones sensibles */}
       <header className="border-b border-zinc-800/80 bg-[#0A0A0C]/95 backdrop-blur-md sticky top-0 z-40">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={onNavigateHome}
-            className="cursor-pointer focus:outline-none"
-            title="Ir a montec.ar"
-          >
+          <div className="select-none" aria-label="montec">
             <MontecLogo size="md" />
-          </button>
+          </div>
 
           <a
             href={buildWhatsappUrl()}
@@ -143,7 +138,7 @@ export default function AdsHardwareLandingPage({ onNavigateHome }) {
             </h1>
 
             <p className="text-sm sm:text-lg text-zinc-300 max-w-2xl mx-auto leading-relaxed">
-              Comercio independiente y taller físico de hardware para celulares y notebooks en Mar del Plata.
+              Comercio físico independiente de venta e instalación presencial de repuestos de hardware en Mar del Plata.
               Presupuesto claro en el acto, repuestos en stock y garantía escrita en cada pieza instalada.
             </p>
 
@@ -287,9 +282,8 @@ export default function AdsHardwareLandingPage({ onNavigateHome }) {
       <footer className="border-t border-zinc-900 py-8 px-4 sm:px-6 text-center text-[11px] text-zinc-500">
         <div className="max-w-4xl mx-auto space-y-2">
           <p className="text-zinc-400">
-            montec es un comercio físico independiente de venta de repuestos, accesorios y reemplazo
-            presencial de componentes de hardware en {city}. No somos representantes oficiales de
-            ningún fabricante ni brindamos asistencia remota o de software de terceros.
+            montec es un comercio físico independiente dedicado a la venta de repuestos, accesorios y
+            colocación presencial de componentes de hardware en {city}. Atención exclusiva en mostrador.
           </p>
           <p>© {new Date().getFullYear()} montec • {address}, {city}</p>
         </div>

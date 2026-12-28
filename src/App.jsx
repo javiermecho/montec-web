@@ -106,8 +106,9 @@ function AppContent() {
   const [isTrackerModalOpen, setIsTrackerModalOpen] = useState(false);
 
   // Control estricto de SEO Canónico para la vista principal y panel de taller
-  const isHomeView = !isStore && !isTallerSubdomain && !isHistoryPage && !isOrderStatusPage;
+  const isHomeView = !isStore && !isTallerSubdomain && !isHistoryPage && !isFaqPage && !isOrderStatusPage && !isAdsLandingPage;
   useSEO({
+    enabled: isHomeView || isTallerSubdomain,
     title: isTallerSubdomain 
       ? 'Panel de Control y Taller | montec' 
       : 'montec | Servicio Técnico Independiente de Celulares, iPhone y Notebooks en Mar del Plata',

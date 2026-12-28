@@ -43,12 +43,34 @@ function createPrerenderedPage({ subDir, title, description, canonical, robots =
     html = html.replace(/<meta name=["']robots["'] content=["'].*?["'] \/>/s, `<meta name="robots" content="${robots}" />`);
   }
 
-  // Para la landing /presupuesto, limpiar keywords heredadas que mencionan marcas o "servicio tecnico"
+  // Para la landing /presupuesto, limpiar keywords, og:image:alt y JSON-LD heredados que mencionan marcas o "servicio tecnico"
   if (subDir === 'presupuesto') {
     html = html.replace(
       /<meta name=["']keywords["'] content=["'].*?["'] \/>/s,
       `<meta name="keywords" content="venta de repuestos celulares mar del plata, cambio de modulo mar del plata, baterias celulares mar del plata, accesorios celulares constitucion, montec" />`
     );
+    html = html.replace(
+      /<meta property=["']og:image:alt["'] content=["'].*?["'] \/>/s,
+      `<meta property="og:image:alt" content="montec | Venta de Repuestos, Pantallas y Accesorios en Mar del Plata" />`
+    );
+    const cleanJsonLd = `<script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "ElectronicsStore",
+      "name": "montec - Repuestos y Accesorios",
+      "url": "https://montec.ar/presupuesto",
+      "telephone": "+54 9 223 544-4991",
+      "address": {
+        "@type": "PostalAddress",
+        "streetAddress": "Montes Carballo 943",
+        "addressLocality": "Mar del Plata",
+        "addressRegion": "Buenos Aires",
+        "postalCode": "B7600",
+        "addressCountry": "AR"
+      }
+    }
+    </script>`;
+    html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/i, cleanJsonLd);
   }
 
   const targetFile = path.join(targetDir, 'index.html');
