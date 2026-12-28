@@ -12,6 +12,8 @@ import {
   Smartphone,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   Trash2,
   Sparkles,
   ExternalLink,
@@ -855,7 +857,7 @@ export default function InstagramAdminTab() {
   });
 
   // Carga masiva a la cola con personalización por foto antes de enviar
-  const [bulkTarget, setBulkTarget] = useState('story'); // 'post' | 'story' | 'both'
+  const [bulkTarget, setBulkTarget] = useState('story'); // 'post' | 'story' | 'carousel' | 'both'
   const [bulkOpts, setBulkOpts] = useState({
     showText: false,
     customText: '',
@@ -864,6 +866,8 @@ export default function InstagramAdminTab() {
     showWhatsapp: true,
     scheduledAt: ''
   });
+  const [bulkCarouselTitle, setBulkCarouselTitle] = useState('');
+  const [bulkCarouselCaption, setBulkCarouselCaption] = useState('');
   const [bulkDrafts, setBulkDrafts] = useState([]); // [{ id, fileName, img, previewSrc, showText, customText, showLogo, showAddress, showWhatsapp, scheduledAt }]
   const [bulkProgress, setBulkProgress] = useState('');
   const bulkInputRef = useRef(null);
@@ -1027,15 +1031,136 @@ export default function InstagramAdminTab() {
         console.error('Error leyendo imagen:', file.name, err);
       }
     }
-    setBulkDrafts((prev) => [...prev, ...nuevos]);
+    setBulkDrafts((prev) => {
+      const merged = [...prev, ...nuevos];
+      if (!bulkCarouselTitle && merged.length > 0) {
+        const firstTitle = merged[0].customText || inferirTituloDeArchivo(merged[0].fileName);
+        setBulkCarouselTitle(firstTitle);
+        setBulkCarouselCaption((cur) => cur || construirCaptionTaller(firstTitle));
+      }
+      return merged;
+    });
   };
 
   const updateBulkDraft = (id, field, value) => {
     setBulkDrafts((prev) => prev.map((d) => (d.id === id ? { ...d, [field]: value } : d)));
   };
 
-  const handleConfirmBulkEnqueue = async () => {
+  const moveBulkDraft = (index, direction) => {
+    setBulkDrafts((prev) => {
+      const targetIdx = index + direction;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
+  };
+
+  const handleConfirmBulkEnqueue = async (publishNowCarousel = false) => {
     if (bulkDrafts.length === 0) return;
+
+    // MODO CARRUSEL: agrupa todas las fotos seleccionadas (2 a 10) en una sola publicación
+    if (bulkTarget === 'carousel') {
+      if (bulkDrafts.length < 2) {
+        setFeedback({
+          type: 'error',
+          message: 'Un carrusel necesita al menos 2 fotos. Seleccioná otra foto para continuar.'
+        });
+        return;
+      }
+      if (bulkDrafts.length > 10) {
+        setFeedback({
+          type: 'error',
+          message: 'Instagram permite hasta 10 fotos por carrusel. Quitá algunas fotos de la lista.'
+        });
+        return;
+      }
+
+      const carouselTitle = (
+        bulkCarouselTitle ||
+        bulkDrafts[0]?.customText ||
+        inferirTituloDeArchivo(bulkDrafts[0]?.fileName)
+      ).trim();
+      const carouselCap = (bulkCarouselCaption || construirCaptionTaller(carouselTitle)).trim();
+
+      if (publishNowCarousel) {
+        if (!window.confirm(`¿Publicar ahora este Carrusel (${bulkDrafts.length} fotos) en @montec.arg?`)) {
+          return;
+        }
+      }
+
+      setBusyAction('bulk');
+      setFeedback(null);
+      try {
+        const offscreen = document.createElement('canvas');
+        const imagesBase64 = [];
+
+        for (let i = 0; i < bulkDrafts.length; i++) {
+          const draft = bulkDrafts[i];
+          setBulkProgress(`Preparando placa ${i + 1} de ${bulkDrafts.length}: ${draft.fileName}...`);
+          renderCanvasDesign(offscreen, {
+            format: 'post',
+            visualStyle: 'clean',
+            storyData: {
+              badge: 'TRABAJO EN TALLER',
+              titulo: draft.customText || '',
+              cuerpo: ''
+            },
+            photoImg: draft.img,
+            logoImg,
+            overlayOpts: {
+              showLogo: draft.showLogo,
+              showText: draft.showText,
+              showAddress: draft.showAddress,
+              showWhatsapp: draft.showWhatsapp
+            }
+          });
+          imagesBase64.push(offscreen.toDataURL('image/jpeg', 0.92));
+        }
+
+        if (publishNowCarousel) {
+          setBulkProgress(`Publicando carrusel de ${imagesBase64.length} fotos en @montec.arg...`);
+          const res = await instagramAdminApi.publish({
+            type: 'carousel',
+            imagesBase64,
+            caption: carouselCap,
+            title: carouselTitle
+          });
+          setFeedback({
+            type: 'success',
+            message: `🚀 ¡Carrusel de ${imagesBase64.length} fotos publicado en @montec.arg! (Media ID: ${res.mediaId})`
+          });
+        } else {
+          setBulkProgress(`Subiendo carrusel de ${imagesBase64.length} fotos a la cola...`);
+          await instagramAdminApi.enqueue({
+            type: 'carousel',
+            imagesBase64,
+            caption: carouselCap,
+            title: carouselTitle,
+            scheduledAt: bulkOpts.scheduledAt || null
+          });
+          setFeedback({
+            type: 'success',
+            message: bulkOpts.scheduledAt
+              ? `📅 Carrusel (${imagesBase64.length} fotos) programado para ${new Date(bulkOpts.scheduledAt).toLocaleString('es-AR')}.`
+              : `✅ ¡Listo! Se agregó el Carrusel (${imagesBase64.length} fotos) a tu Cola Automática.`
+          });
+        }
+
+        setBulkDrafts([]);
+        setBulkCarouselTitle('');
+        setBulkCarouselCaption('');
+        await cargarEstado();
+      } catch (err) {
+        console.error('Error subiendo carrusel:', err);
+        setFeedback({ type: 'error', message: err.message || 'No se pudo procesar el carrusel.' });
+      } finally {
+        setBulkProgress('');
+        setBusyAction('');
+      }
+      return;
+    }
 
     setBusyAction('bulk');
     setFeedback(null);
@@ -1490,6 +1615,7 @@ export default function InstagramAdminTab() {
               >
                 <option value="story">Solo Historia (1080×1920)</option>
                 <option value="post">Solo Post Feed (1080×1350)</option>
+                <option value="carousel">Carrusel Feed (2 a 10 fotos · 1080×1350)</option>
                 <option value="both">Ambos (Post + Historia)</option>
               </select>
             </div>
@@ -1561,8 +1687,10 @@ export default function InstagramAdminTab() {
             onClick={() => bulkInputRef.current?.click()}
             className="w-full py-3 px-4 rounded-xl border-2 border-dashed border-orange-500/50 hover:border-orange-400 bg-orange-500/10 hover:bg-orange-500/15 text-orange-400 font-bold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
           >
-            <Upload className="w-4 h-4" />
-            Seleccionar foto(s) para preparar
+            {bulkTarget === 'carousel' ? <Layers className="w-4 h-4" /> : <Upload className="w-4 h-4" />}
+            {bulkTarget === 'carousel'
+              ? 'Seleccionar fotos para el Carrusel (2 a 10)'
+              : 'Seleccionar foto(s) para preparar'}
           </button>
 
           {/* BANDEJA DE FOTOS SELECCIONADAS (EDITABLES UNA POR UNA ANTES DE ENCOLAR) */}
@@ -1570,19 +1698,54 @@ export default function InstagramAdminTab() {
             <div className="space-y-2.5 pt-2 border-t border-zinc-800/40">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-orange-400">
-                  {bulkDrafts.length} {bulkDrafts.length === 1 ? 'foto lista' : 'fotos listas'} para encolar
+                  {bulkTarget === 'carousel'
+                    ? `Carrusel: ${bulkDrafts.length}/10 ${bulkDrafts.length === 1 ? 'foto' : 'fotos'} (podés reordenarlas)`
+                    : `${bulkDrafts.length} ${bulkDrafts.length === 1 ? 'foto lista' : 'fotos listas'} para encolar`}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setBulkDrafts([])}
+                  onClick={() => {
+                    setBulkDrafts([]);
+                    setBulkCarouselTitle('');
+                    setBulkCarouselCaption('');
+                  }}
                   className="text-zinc-400 hover:text-rose-400 underline"
                 >
                   Limpiar lista
                 </button>
               </div>
 
+              {bulkTarget === 'carousel' && (
+                <div className="space-y-2">
+                  {bulkDrafts.length < 2 && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-500 font-medium">
+                      Agregá al menos 1 foto más para formar un carrusel (mínimo 2, máximo 10).
+                    </div>
+                  )}
+                  {bulkDrafts.length > 10 && (
+                    <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-400 font-medium">
+                      Instagram permite hasta 10 fotos por carrusel. Quitá {bulkDrafts.length - 10} foto(s).
+                    </div>
+                  )}
+                  <input
+                    type="text"
+                    value={bulkCarouselTitle}
+                    onChange={(e) => setBulkCarouselTitle(e.target.value)}
+                    placeholder="Título del carrusel (ej: Antes y después cambio de pantalla iPhone 13)"
+                    className={inputCls}
+                  />
+                  <textarea
+                    rows={3}
+                    value={bulkCarouselCaption}
+                    onChange={(e) => setBulkCarouselCaption(e.target.value)}
+                    placeholder="Descripción / caption del carrusel para Instagram..."
+                    className={inputCls}
+                  />
+                </div>
+              )}
+
               <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                {bulkDrafts.map((d) => (
+                {bulkDrafts.map((d, idx) => (
                   <div
                     key={d.id}
                     className={`p-2.5 rounded-xl border space-y-2 ${
@@ -1596,18 +1759,49 @@ export default function InstagramAdminTab() {
                         className="w-12 h-12 rounded-lg object-cover border border-zinc-700 shrink-0"
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold truncate">{d.fileName}</div>
-                        <input
-                          type="datetime-local"
-                          value={d.scheduledAt}
-                          onChange={(e) => updateBulkDraft(d.id, 'scheduledAt', e.target.value)}
-                          className={`mt-1 w-full rounded-lg border px-2 py-1 text-[11px] ${
-                            isLight
-                              ? 'border-zinc-300 bg-white text-zinc-900'
-                              : 'border-zinc-700 bg-zinc-900 text-white'
-                          }`}
-                        />
+                        <div className="flex items-center gap-1.5">
+                          {bulkTarget === 'carousel' && (
+                            <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400 shrink-0">
+                              Placa {idx + 1}
+                            </span>
+                          )}
+                          <div className="text-xs font-bold truncate">{d.fileName}</div>
+                        </div>
+                        {bulkTarget !== 'carousel' && (
+                          <input
+                            type="datetime-local"
+                            value={d.scheduledAt}
+                            onChange={(e) => updateBulkDraft(d.id, 'scheduledAt', e.target.value)}
+                            className={`mt-1 w-full rounded-lg border px-2 py-1 text-[11px] ${
+                              isLight
+                                ? 'border-zinc-300 bg-white text-zinc-900'
+                                : 'border-zinc-700 bg-zinc-900 text-white'
+                            }`}
+                          />
+                        )}
                       </div>
+                      {bulkTarget === 'carousel' && (
+                        <div className="flex flex-col gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveBulkDraft(idx, -1)}
+                            className="p-1 rounded hover:bg-zinc-800/30 text-zinc-400 hover:text-orange-400 disabled:opacity-25"
+                            title="Subir placa"
+                          >
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === bulkDrafts.length - 1}
+                            onClick={() => moveBulkDraft(idx, 1)}
+                            className="p-1 rounded hover:bg-zinc-800/30 text-zinc-400 hover:text-orange-400 disabled:opacity-25"
+                            title="Bajar placa"
+                          >
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={() => setBulkDrafts((prev) => prev.filter((x) => x.id !== d.id))}
@@ -1654,17 +1848,41 @@ export default function InstagramAdminTab() {
                 ))}
               </div>
 
-              <button
-                type="button"
-                disabled={busyAction === 'bulk'}
-                onClick={handleConfirmBulkEnqueue}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-zinc-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
-              >
-                <CalendarPlus className="w-4 h-4" />
-                {busyAction === 'bulk'
-                  ? bulkProgress || 'Subiendo a la cola...'
-                  : `Confirmar y agregar ${bulkDrafts.length} a la Cola`}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={
+                    busyAction === 'bulk' ||
+                    (bulkTarget === 'carousel' && (bulkDrafts.length < 2 || bulkDrafts.length > 10))
+                  }
+                  onClick={() => handleConfirmBulkEnqueue(false)}
+                  className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-zinc-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
+                >
+                  <CalendarPlus className="w-4 h-4" />
+                  {busyAction === 'bulk'
+                    ? bulkProgress || 'Subiendo a la cola...'
+                    : bulkTarget === 'carousel'
+                    ? `Agregar Carrusel (${bulkDrafts.length} fotos) a la Cola`
+                    : `Confirmar y agregar ${bulkDrafts.length} a la Cola`}
+                </button>
+
+                {bulkTarget === 'carousel' && (
+                  <button
+                    type="button"
+                    disabled={
+                      busyAction === 'bulk' ||
+                      !status?.connected ||
+                      bulkDrafts.length < 2 ||
+                      bulkDrafts.length > 10
+                    }
+                    onClick={() => handleConfirmBulkEnqueue(true)}
+                    className="py-3 px-4 rounded-xl border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-50 text-emerald-500 font-bold text-xs flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Send className="w-4 h-4" />
+                    Publicar ya
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
