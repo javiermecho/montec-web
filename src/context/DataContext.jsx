@@ -2958,12 +2958,16 @@ export function DataProvider({ children }) {
           const itemPrice = unitPrice * qty;
           productsRevenue += itemPrice;
 
-          // Calcular CMV del producto
-          let unitCost = Number(it.costPrice || 0);
-          if (unitCost <= 0) {
-            const bySku = it.sku ? inventoryCostMap.get(String(it.sku).toLowerCase()) : null;
-            const byId = it.id ? inventoryCostMap.get(String(it.id)) : null;
-            unitCost = bySku || byId || (unitPrice ? Math.round(unitPrice * 0.45) : 0);
+          // Calcular CMV real del producto (si es SERV-01 / sin costo cargado, queda en $0 sin inventar 45%)
+          const skuUpper = String(it.sku || '').trim().toUpperCase();
+          let unitCost = 0;
+          if (!skuUpper.startsWith('SERV-')) {
+            unitCost = Number(it.costPrice || 0);
+            if (unitCost <= 0) {
+              const bySku = it.sku ? inventoryCostMap.get(String(it.sku).toLowerCase()) : null;
+              const byId = it.id ? inventoryCostMap.get(String(it.id)) : null;
+              unitCost = Number(bySku || byId || 0);
+            }
           }
           const totalCost = unitCost * qty;
           productsCost += totalCost;
@@ -2993,10 +2997,10 @@ export function DataProvider({ children }) {
           });
         });
       } else {
-        // Venta sin desglose de ítems (venta directa)
+        // Venta sin desglose de ítems (venta directa sin costo cargado -> CMV $0)
         saleHasProducts = true;
         const totalAmt = Number(s.total || 0);
-        const estCost = Math.round(totalAmt * 0.45);
+        const estCost = 0;
         productsRevenue += totalAmt;
         productsCost += estCost;
 
