@@ -349,6 +349,85 @@ async function fetchLiveShopContext(userText) {
   return ctx;
 }
 
+async function askNemotronOwnerAssistant(userText, ctx) {
+  const apiKey = (
+    process.env.NEMOTRON_API_KEY ||
+    process.env.NVIDIA_API_KEY ||
+    process.env.OPENROUTER_API_KEY ||
+    ''
+  ).trim();
+  if (!apiKey) return null;
+
+  const isOpenRouter = apiKey.startsWith('sk-or-') || Boolean(process.env.OPENROUTER_API_KEY);
+  const baseUrl = (
+    process.env.NEMOTRON_BASE_URL ||
+    (isOpenRouter ? 'https://openrouter.ai/api/v1' : 'https://integrate.api.nvidia.com/v1')
+  ).replace(/\/+$/, '');
+
+  const model = (
+    process.env.NEMOTRON_MODEL ||
+    (isOpenRouter ? 'nvidia/llama-3.1-nemotron-70b-instruct' : 'nvidia/nemotron-3-super-120b-a12b')
+  ).trim();
+
+  const arNow = getArNow();
+  const systemPrompt = `Sos el asistente personal privado de Javier (dueño de Montec, servicio técnico y venta de celulares y PC en Mar del Plata, Montes Carballo 943).
+Respondé SIEMPRE en español argentino natural, directo y conciso (formato WhatsApp, usando *negritas* y viñetas cortas, máximo ~15 líneas salvo que pida detalle).
+Usá ÚNICAMENTE los datos reales del sistema provistos abajo. Si un precio o dato no aparece en el contexto, decilo honestamente sin inventar números.
+Fecha y hora actual (Argentina): ${arNow.displayDate} ${arNow.displayTime}.
+
+DATOS EN VIVO DE MONTEC:
+${JSON.stringify(ctx)}`;
+
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    ...ownerChatHistory.slice(-8).map((m) => ({
+      role: m.role === 'model' ? 'assistant' : 'user',
+      content: m.parts?.[0]?.text || ''
+    })),
+    { role: 'user', content: userText }
+  ];
+
+  try {
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        ...(isOpenRouter ? { 'HTTP-Referer': 'https://taller.montec.ar', 'X-Title': 'Montec Taller' } : {})
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: 0.4,
+        max_tokens: 700,
+        stream: false
+      }),
+      signal: AbortSignal.timeout(25000)
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(`⚠️ [WA Assistant] Nemotron HTTP ${res.status}:`, errText.slice(0, 180));
+      return null;
+    }
+
+    const data = await res.json();
+    let replyText = data?.choices?.[0]?.message?.content?.trim() || '';
+    // Limpiar posibles bloques <think>...</think> de modelos de razonamiento
+    replyText = replyText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    if (!replyText) return null;
+
+    ownerChatHistory.push({ role: 'user', parts: [{ text: userText }] });
+    ownerChatHistory.push({ role: 'model', parts: [{ text: replyText }] });
+    if (ownerChatHistory.length > 16) ownerChatHistory.splice(0, ownerChatHistory.length - 16);
+
+    return replyText;
+  } catch (err) {
+    console.warn('⚠️ [WA Assistant] Error llamando a Nemotron:', err.message);
+    return null;
+  }
+}
+
 async function askGeminiOwnerAssistant(userText, ctx) {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return null;
@@ -519,9 +598,11 @@ async function handleIncomingOwnerCommand({ fromPhone, text }) {
       `⏰ Resumen automático todos los días a las ${DAILY_REPORT_TIME} hs.`
     ].join('\n');
   } else {
-    // Conversación libre con IA + datos reales de PostgreSQL (reparaciones, ventas, repuestos, stock y Ads)
+    // Conversación libre con IA (Nemotron prioritario, luego Gemini, luego fallback directo PostgreSQL)
     const ctx = await fetchLiveShopContext(text);
-    const aiReply = await askGeminiOwnerAssistant(text, ctx);
+    const aiReply =
+      (await askNemotronOwnerAssistant(text, ctx)) ||
+      (await askGeminiOwnerAssistant(text, ctx));
     reply = aiReply || buildFallbackShopReply(text, ctx);
   }
 
