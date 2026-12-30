@@ -26,8 +26,30 @@ let stateCache = {
   lastLowBalanceDate: '',
   lastCriticalBalanceDate: '',
   lastPolicyAlertKey: '',
-  lastWatchCheckAt: 0
+  lastWatchCheckAt: 0,
+  // Ancla de saldo prepago real (verificado el 30/12/2026: ARS 20.657,62)
+  balanceAnchorArs: 20657,
+  balanceAnchorDate: '2026-12-30'
 };
+
+function computeEffectiveBalance(snap) {
+  if (snap.remainingBalanceArs !== null && snap.remainingBalanceArs !== undefined) {
+    return { amount: snap.remainingBalanceArs, estimated: false };
+  }
+  const anchor = Number(stateCache.balanceAnchorArs);
+  const anchorDate = stateCache.balanceAnchorDate || '';
+  if (!isNaN(anchor) && anchorDate) {
+    let spentAfterAnchor = 0;
+    for (const [d, sp] of Object.entries(snap.dailySpendMap || {})) {
+      if (d > anchorDate) spentAfterAnchor += Number(sp || 0);
+    }
+    return {
+      amount: Math.max(0, Math.round(anchor - spentAfterAnchor)),
+      estimated: true
+    };
+  }
+  return { amount: null, estimated: true };
+}
 
 function getArNow() {
   const now = new Date();
@@ -106,22 +128,23 @@ function buildDailyReportMessage(snap, arNow, titulo = '📊 *Resumen Matutino G
     `• ${w.impressions} impr. | ${w.clicks} clics | ${fmtArs(w.costArs)} | ${w.conversions} conv.`
   ];
 
-  if (snap.remainingBalanceArs !== null) {
+  const bal = computeEffectiveBalance(snap);
+  if (bal.amount !== null) {
     const dailySpendRef = Math.max(y.costArs || 0, snap.dailyBudgetTotalArs || 5000);
-    const estDays = dailySpendRef > 0 ? Math.floor(snap.remainingBalanceArs / dailySpendRef) : null;
+    const estDays = dailySpendRef > 0 ? Math.floor(bal.amount / dailySpendRef) : null;
     const balanceIcon =
-      snap.remainingBalanceArs <= CRITICAL_BALANCE_ARS
+      bal.amount <= CRITICAL_BALANCE_ARS
         ? '🔴'
-        : snap.remainingBalanceArs <= LOW_BALANCE_ARS
+        : bal.amount <= LOW_BALANCE_ARS
         ? '🟡'
         : '🟢';
     lines.push(
       '',
-      `${balanceIcon} *Saldo prepago:* ${fmtArs(snap.remainingBalanceArs)}${
+      `${balanceIcon} *Saldo prepago${bal.estimated ? ' (est.)' : ''}:* ${fmtArs(bal.amount)}${
         estDays !== null ? ` (~${estDays} días al ritmo actual)` : ''
       }`
     );
-    if (snap.remainingBalanceArs <= LOW_BALANCE_ARS) {
+    if (bal.amount <= LOW_BALANCE_ARS) {
       lines.push('⚠️ *Conviene recargar hoy* para evitar que Google pause la campaña al llegar a $0.');
     }
   } else {
@@ -151,22 +174,24 @@ function buildDailyReportMessage(snap, arNow, titulo = '📊 *Resumen Matutino G
 
 function buildBalanceMessage(snap) {
   const lines = ['💳 *Estado de Saldo — Google Ads Montec*'];
-  if (snap.remainingBalanceArs !== null) {
+  const bal = computeEffectiveBalance(snap);
+  if (bal.amount !== null) {
     const estDays =
       snap.dailyBudgetTotalArs > 0
-        ? Math.floor(snap.remainingBalanceArs / snap.dailyBudgetTotalArs)
+        ? Math.floor(bal.amount / snap.dailyBudgetTotalArs)
         : null;
-    lines.push(`• Saldo disponible: *${fmtArs(snap.remainingBalanceArs)}*`);
+    lines.push(`• Saldo disponible${bal.estimated ? ' (est.)' : ''}: *${fmtArs(bal.amount)}*`);
     if (estDays !== null) {
       lines.push(`• Presupuesto activo: ${fmtArs(snap.dailyBudgetTotalArs)}/día (~${estDays} días)`);
     }
-    if (snap.remainingBalanceArs <= LOW_BALANCE_ARS) {
+    if (bal.amount <= LOW_BALANCE_ARS) {
       lines.push('⚠️ Saldo bajo: te recomiendo recargar antes de llegar a $0.');
     } else {
       lines.push('🟢 Saldo saludable.');
     }
+    lines.push('_Si cargaste plata, escribime: *recarga 25000* o *fijar saldo 20657*._');
   } else {
-    lines.push('• No pude leer el saldo prepago desde la API en este momento.');
+    lines.push('• No pude leer el saldo prepago en este momento.');
   }
   lines.push(`• Gasto hoy: ${fmtArs(snap.today.costArs)} (${snap.today.clicks} clics)`);
   lines.push(`• Gasto ayer: ${fmtArs(snap.yesterday.costArs)} (${snap.yesterday.clicks} clics)`);
@@ -204,7 +229,36 @@ async function handleIncomingOwnerCommand({ fromPhone, text }) {
 
   let reply = null;
 
-  if (/^(resumen|ads|reporte|estado|como va|google ads)$/.test(normalized)) {
+  const recargaMatch = normalized.match(/^recarga\s+([0-9.,]+)$/);
+  const fijarMatch = normalized.match(/^(?:fijar saldo|saldo)\s+([0-9.,]+)$/);
+
+  if (recargaMatch) {
+    const added = Number(recargaMatch[1].replace(/\./g, '').replace(',', '.'));
+    if (!isNaN(added) && added > 0) {
+      const snap = await getAccountAlertsSnapshot();
+      const current = computeEffectiveBalance(snap).amount || 0;
+      stateCache.balanceAnchorArs = Math.round(current + added);
+      stateCache.balanceAnchorDate = getArNow().dateStr;
+      stateCache.lastLowBalanceDate = '';
+      stateCache.lastCriticalBalanceDate = '';
+      await saveState();
+      reply = `✅ *Recarga registrada (+${fmtArs(added)})*\nNuevo saldo estimado: *${fmtArs(
+        stateCache.balanceAnchorArs
+      )}*.`;
+    }
+  } else if (fijarMatch) {
+    const exact = Number(fijarMatch[1].replace(/\./g, '').replace(',', '.'));
+    if (!isNaN(exact) && exact >= 0) {
+      stateCache.balanceAnchorArs = Math.round(exact);
+      stateCache.balanceAnchorDate = getArNow().dateStr;
+      stateCache.lastLowBalanceDate = '';
+      stateCache.lastCriticalBalanceDate = '';
+      await saveState();
+      reply = `✅ *Saldo actualizado:* *${fmtArs(stateCache.balanceAnchorArs)}* (anclado al ${
+        getArNow().displayDate
+      }).`;
+    }
+  } else if (/^(resumen|ads|reporte|estado|como va|google ads)$/.test(normalized)) {
     const snap = await getAccountAlertsSnapshot();
     reply = buildDailyReportMessage(snap, getArNow(), '📊 *Reporte en vivo Google Ads — Montec*');
   } else if (/^(saldo|plata|credito|fondos|presupuesto)$/.test(normalized)) {
@@ -220,6 +274,8 @@ async function handleIncomingOwnerCommand({ fromPhone, text }) {
       '• *resumen* — métricas, saldo y estado de anuncios',
       '• *saldo* — saldo prepago disponible y gasto de hoy/ayer',
       '• *terminos* — búsquedas reales de clientes (7 días)',
+      '• *recarga 25000* — suma una recarga a tu saldo',
+      '• *fijar saldo 20657* — fija tu saldo exacto de Facturación',
       '',
       `⏰ Además te mando el resumen automático todos los días a las ${DAILY_REPORT_TIME} hs y te aviso si el saldo baja de ${fmtArs(LOW_BALANCE_ARS)}.`
     ].join('\n');
@@ -275,9 +331,10 @@ async function tickAlerts() {
       const snap = await getAccountAlertsSnapshot();
 
       // A) Alerta saldo crítico (< ARS 5.000) o saldo bajo (< ARS 10.000)
-      if (snap.remainingBalanceArs !== null) {
+      const bal = computeEffectiveBalance(snap);
+      if (bal.amount !== null) {
         if (
-          snap.remainingBalanceArs <= CRITICAL_BALANCE_ARS &&
+          bal.amount <= CRITICAL_BALANCE_ARS &&
           stateCache.lastCriticalBalanceDate !== arNow.dateStr
         ) {
           stateCache.lastCriticalBalanceDate = arNow.dateStr;
@@ -286,12 +343,12 @@ async function tickAlerts() {
           await sendWhatsAppMessage(
             OWNER_PHONE,
             `🚨 *ALERTA CRÍTICA DE SALDO — GOOGLE ADS*\n\nQuedan solo *${fmtArs(
-              snap.remainingBalanceArs
+              bal.amount
             )}* en tu cuenta de Montec.\n\nRecargá hoy para evitar que llegue a $0 y se pause/reevalúe la campaña.`,
             'Javier (Alerta Saldo Crítico)'
           );
         } else if (
-          snap.remainingBalanceArs <= LOW_BALANCE_ARS &&
+          bal.amount <= LOW_BALANCE_ARS &&
           stateCache.lastLowBalanceDate !== arNow.dateStr
         ) {
           stateCache.lastLowBalanceDate = arNow.dateStr;
@@ -299,7 +356,7 @@ async function tickAlerts() {
           await sendWhatsAppMessage(
             OWNER_PHONE,
             `⚠️ *Alerta de saldo bajo — Google Ads*\n\nSaldo prepago actual: *${fmtArs(
-              snap.remainingBalanceArs
+              bal.amount
             )}*.\nConviene recargar antes de que llegue a $0 para mantener la campaña corriendo sin pausas.`,
             'Javier (Alerta Saldo Bajo)'
           );

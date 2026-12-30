@@ -1107,34 +1107,121 @@ export async function runOptimizationEngine() {
   };
 }
 
+function getArDateStr(offsetDays = 0) {
+  const dt = new Date(Date.now() + offsetDays * 86400000);
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(dt);
+  const m = {};
+  for (const p of parts) m[p.type] = p.value;
+  return `${m.year}-${m.month}-${m.day}`;
+}
+
 /**
- * Obtiene saldo prepago, métricas de ayer/hoy y estado de política de anuncios activos
- * para alertas automáticas y resumen diario por WhatsApp.
+ * Obtiene saldo prepago, métricas reales de ayer/hoy/7 días (vía Windsor.ai + Google Ads API)
+ * y estado de política de anuncios activos para alertas automáticas por WhatsApp.
  */
 export async function getAccountAlertsSnapshot() {
   const customerInstance = getCustomerClient();
-  const [metrics7d, searchTermsRes] = await Promise.all([
-    getDashboardMetrics('last_7_days').catch(() => null),
-    getSearchTerms('last_7_days').catch(() => ({ terms: [] }))
-  ]);
+  const searchTermsRes = await getSearchTerms('last_7_days').catch(() => ({ terms: [] }));
+
+  const todayStr = getArDateStr(0);
+  const yesterdayStr = getArDateStr(-1);
 
   const snapshot = {
-    isLive: Boolean(customerInstance),
+    isLive: false,
+    dataSource: 'none',
+    todayDate: todayStr,
+    yesterdayDate: yesterdayStr,
     yesterday: { impressions: 0, clicks: 0, costArs: 0, avgCpcArs: 0, conversions: 0 },
     today: { impressions: 0, clicks: 0, costArs: 0, conversions: 0 },
-    last7Days: {
-      impressions: metrics7d?.summary?.totalImpressions || 0,
-      clicks: metrics7d?.summary?.totalClicks || 0,
-      costArs: metrics7d?.summary?.totalCost || 0,
-      avgCpcArs: metrics7d?.summary?.avgCpc || 0,
-      conversions: metrics7d?.summary?.totalConversions || 0
-    },
+    last7Days: { impressions: 0, clicks: 0, costArs: 0, avgCpcArs: 0, conversions: 0 },
+    dailySpendMap: {}, // { 'YYYY-MM-DD': spendArs }
     activeCampaigns: [],
-    dailyBudgetTotalArs: 0,
+    dailyBudgetTotalArs: 5000,
     remainingBalanceArs: null,
     policyIssues: [],
     topSearchTerms: (searchTermsRes?.terms || []).slice(0, 8)
   };
+
+  // 1. Fuente principal de métricas reales: Windsor.ai (funciona 100% en Railway)
+  const windsorKey = (process.env.WINDSOR_API_KEY || WINDSOR_DEFAULT_API_KEY).trim();
+  if (windsorKey) {
+    try {
+      const [res7d, resToday] = await Promise.all([
+        fetch(
+          `https://connectors.windsor.ai/google_ads?api_key=${windsorKey}&date_preset=last_7d&fields=date,campaign,campaign_id,campaign_status,spend,clicks,impressions,conversions&_renderer=json`,
+          { signal: AbortSignal.timeout(9000) }
+        ).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(
+          `https://connectors.windsor.ai/google_ads?api_key=${windsorKey}&date_preset=last_1dT&fields=date,campaign,campaign_id,campaign_status,spend,clicks,impressions,conversions&_renderer=json`,
+          { signal: AbortSignal.timeout(9000) }
+        ).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      ]);
+
+      const rowsMap = new Map();
+      const ingestRows = (rows) => {
+        if (!Array.isArray(rows)) return;
+        for (const r of rows) {
+          const d = String(r.date || '').slice(0, 10);
+          const camp = String(r.campaign || 'Campaña');
+          if (!d) continue;
+          rowsMap.set(`${d}|${camp}`, r);
+        }
+      };
+      ingestRows(res7d?.data);
+      ingestRows(resToday?.data);
+
+      if (rowsMap.size > 0) {
+        snapshot.isLive = true;
+        snapshot.dataSource = 'Windsor.ai';
+
+        for (const r of rowsMap.values()) {
+          const d = String(r.date || '').slice(0, 10);
+          const spend = Number(r.spend || 0);
+          const clicks = Number(r.clicks || 0);
+          const impr = Number(r.impressions || 0);
+          const conv = Number(r.conversions || 0);
+
+          snapshot.dailySpendMap[d] = Math.round(((snapshot.dailySpendMap[d] || 0) + spend) * 100) / 100;
+
+          snapshot.last7Days.impressions += impr;
+          snapshot.last7Days.clicks += clicks;
+          snapshot.last7Days.costArs += spend;
+          snapshot.last7Days.conversions += conv;
+
+          if (d === yesterdayStr) {
+            snapshot.yesterday.impressions += impr;
+            snapshot.yesterday.clicks += clicks;
+            snapshot.yesterday.costArs += spend;
+            snapshot.yesterday.conversions += conv;
+          } else if (d === todayStr) {
+            snapshot.today.impressions += impr;
+            snapshot.today.clicks += clicks;
+            snapshot.today.costArs += spend;
+            snapshot.today.conversions += conv;
+          }
+        }
+
+        snapshot.yesterday.costArs = Math.round(snapshot.yesterday.costArs * 100) / 100;
+        snapshot.yesterday.avgCpcArs =
+          snapshot.yesterday.clicks > 0
+            ? Math.round((snapshot.yesterday.costArs / snapshot.yesterday.clicks) * 100) / 100
+            : 0;
+        snapshot.today.costArs = Math.round(snapshot.today.costArs * 100) / 100;
+        snapshot.last7Days.costArs = Math.round(snapshot.last7Days.costArs * 100) / 100;
+        snapshot.last7Days.avgCpcArs =
+          snapshot.last7Days.clicks > 0
+            ? Math.round((snapshot.last7Days.costArs / snapshot.last7Days.clicks) * 100) / 100
+            : 0;
+      }
+    } catch (err) {
+      console.warn('⚠️ [Google Ads Alerts] Error leyendo Windsor.ai:', err.message);
+    }
+  }
 
   if (!customerInstance) {
     return snapshot;
@@ -1142,12 +1229,11 @@ export async function getAccountAlertsSnapshot() {
 
   const { customer } = customerInstance;
 
-  // 1. Saldo prepago (account_budget)
+  // 2. Intentar saldo prepago directo (account_budget) y políticas si la API directa está habilitada
   try {
     const budgetRows = await customer.query(`
       SELECT
         account_budget.id,
-        account_budget.name,
         account_budget.status,
         account_budget.approved_spending_limit_micros,
         account_budget.adjusted_spending_limit_micros,
@@ -1172,85 +1258,10 @@ export async function getAccountAlertsSnapshot() {
       snapshot.remainingBalanceArs = Math.round(totalRemaining * 100) / 100;
     }
   } catch (err) {
-    console.warn('⚠️ [Google Ads Alerts] No se pudo consultar account_budget:', err.message);
+    console.warn('⚠️ [Google Ads Alerts] account_budget no disponible:', err.message);
   }
 
-  // 2. Métricas de AYER en campañas habilitadas
-  try {
-    const yRows = await customer.query(`
-      SELECT
-        campaign.id,
-        campaign.name,
-        campaign.status,
-        campaign_budget.amount_micros,
-        metrics.impressions,
-        metrics.clicks,
-        metrics.cost_micros,
-        metrics.conversions
-      FROM campaign
-      WHERE segments.date DURING YESTERDAY
-        AND campaign.status = 'ENABLED'
-    `);
-    let yCostMicros = 0;
-    for (const r of yRows) {
-      const m = r.metrics || {};
-      const impr = Number(m.impressions || 0);
-      const clicks = Number(m.clicks || 0);
-      const costM = Number(m.cost_micros || 0);
-      const conv = Number(m.conversions || 0);
-      const dailyBudget = Number(r.campaign_budget?.amount_micros || 0) / 1_000_000;
-
-      snapshot.yesterday.impressions += impr;
-      snapshot.yesterday.clicks += clicks;
-      yCostMicros += costM;
-      snapshot.yesterday.conversions += conv;
-      snapshot.dailyBudgetTotalArs += dailyBudget;
-
-      snapshot.activeCampaigns.push({
-        id: String(r.campaign?.id || ''),
-        name: r.campaign?.name || 'Campaña',
-        dailyBudgetArs: dailyBudget,
-        impressions: impr,
-        clicks,
-        costArs: Math.round((costM / 1_000_000) * 100) / 100,
-        conversions: conv
-      });
-    }
-    snapshot.yesterday.costArs = Math.round((yCostMicros / 1_000_000) * 100) / 100;
-    snapshot.yesterday.avgCpcArs =
-      snapshot.yesterday.clicks > 0
-        ? Math.round((snapshot.yesterday.costArs / snapshot.yesterday.clicks) * 100) / 100
-        : 0;
-  } catch (err) {
-    console.warn('⚠️ [Google Ads Alerts] Error consultando métricas de ayer:', err.message);
-  }
-
-  // 3. Métricas de HOY
-  try {
-    const tRows = await customer.query(`
-      SELECT
-        metrics.impressions,
-        metrics.clicks,
-        metrics.cost_micros,
-        metrics.conversions
-      FROM campaign
-      WHERE segments.date DURING TODAY
-        AND campaign.status = 'ENABLED'
-    `);
-    let tCostMicros = 0;
-    for (const r of tRows) {
-      const m = r.metrics || {};
-      snapshot.today.impressions += Number(m.impressions || 0);
-      snapshot.today.clicks += Number(m.clicks || 0);
-      tCostMicros += Number(m.cost_micros || 0);
-      snapshot.today.conversions += Number(m.conversions || 0);
-    }
-    snapshot.today.costArs = Math.round((tCostMicros / 1_000_000) * 100) / 100;
-  } catch (err) {
-    console.warn('⚠️ [Google Ads Alerts] Error consultando métricas de hoy:', err.message);
-  }
-
-  // 4. Chequeo de políticas en anuncios activos de campañas habilitadas
+  // 3. Chequeo de políticas en anuncios activos (si la API directa está habilitada)
   try {
     const adRows = await customer.query(`
       SELECT
@@ -1284,7 +1295,7 @@ export async function getAccountAlertsSnapshot() {
       }
     }
   } catch (err) {
-    console.warn('⚠️ [Google Ads Alerts] Error consultando políticas de anuncios:', err.message);
+    console.warn('⚠️ [Google Ads Alerts] policy_summary no disponible:', err.message);
   }
 
   return snapshot;
