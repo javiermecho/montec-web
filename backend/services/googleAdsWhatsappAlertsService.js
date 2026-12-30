@@ -12,13 +12,29 @@ import {
 } from './whatsappService.js';
 
 const OWNER_PHONE = (process.env.ADS_ALERT_WHATSAPP || '5492236336881').replace(/\D/g, '');
+const AUTHORIZED_PHONES = Array.from(
+  new Set(
+    [
+      OWNER_PHONE,
+      '5492233068281',
+      ...(process.env.ADS_ALLOWED_WHATSAPPS || '')
+        .split(',')
+        .map((p) => p.replace(/\D/g, ''))
+        .filter(Boolean)
+    ].filter((p) => p.length >= 10)
+  )
+);
 const DAILY_REPORT_TIME = (process.env.ADS_DAILY_REPORT_TIME || '08:00').trim();
 const LOW_BALANCE_ARS = Number(process.env.ADS_LOW_BALANCE_ARS || 10000);
 const CRITICAL_BALANCE_ARS = Number(process.env.ADS_CRITICAL_BALANCE_ARS || 5000);
 const STATE_DB_KEY = 'google_ads_wa_alerts_state';
 
-// Memoria corta de conversación con el dueño (últimos 8 turnos)
-const ownerChatHistory = [];
+// Memoria corta de conversación separada por número autorizado (últimos 8 turnos c/u)
+const chatHistoryByPhone = new Map();
+function getChatHistory(phoneKey) {
+  if (!chatHistoryByPhone.has(phoneKey)) chatHistoryByPhone.set(phoneKey, []);
+  return chatHistoryByPhone.get(phoneKey);
+}
 
 let dbQuery = null;
 let dbIsConnected = () => false;
@@ -215,10 +231,16 @@ function buildSearchTermsMessage(snap) {
   return lines.join('\n');
 }
 
-function isOwnerPhone(rawIncomingPhone) {
+function resolveAuthorizedPhone(rawIncomingPhone) {
   const cleanIn = String(rawIncomingPhone || '').replace(/\D/g, '');
-  const ownerTail = OWNER_PHONE.slice(-10);
-  return ownerTail.length >= 10 && cleanIn.endsWith(ownerTail);
+  if (!cleanIn) return null;
+  for (const authPhone of AUTHORIZED_PHONES) {
+    const tail = authPhone.slice(-10);
+    if (tail.length >= 10 && cleanIn.endsWith(tail)) {
+      return authPhone;
+    }
+  }
+  return null;
 }
 
 function extractSearchTokens(text) {
@@ -349,7 +371,7 @@ async function fetchLiveShopContext(userText) {
   return ctx;
 }
 
-async function askNemotronOwnerAssistant(userText, ctx) {
+async function askNemotronOwnerAssistant(userText, ctx, phoneKey) {
   const apiKey = (
     process.env.NEMOTRON_API_KEY ||
     process.env.NVIDIA_API_KEY ||
@@ -370,7 +392,8 @@ async function askNemotronOwnerAssistant(userText, ctx) {
   ).trim();
 
   const arNow = getArNow();
-  const systemPrompt = `Sos el asistente personal privado de Javier (dueño de Montec, servicio técnico y venta de celulares y PC en Mar del Plata, Montes Carballo 943).
+  const history = getChatHistory(phoneKey);
+  const systemPrompt = `Sos el asistente personal privado de Montec (servicio técnico y venta de celulares y PC en Mar del Plata, Montes Carballo 943).
 Respondé SIEMPRE en español argentino natural, directo y conciso (formato WhatsApp, usando *negritas* y viñetas cortas, máximo ~15 líneas salvo que pida detalle).
 Usá ÚNICAMENTE los datos reales del sistema provistos abajo. Si un precio o dato no aparece en el contexto, decilo honestamente sin inventar números.
 Fecha y hora actual (Argentina): ${arNow.displayDate} ${arNow.displayTime}.
@@ -380,7 +403,7 @@ ${JSON.stringify(ctx)}`;
 
   const messages = [
     { role: 'system', content: systemPrompt },
-    ...ownerChatHistory.slice(-8).map((m) => ({
+    ...history.slice(-8).map((m) => ({
       role: m.role === 'model' ? 'assistant' : 'user',
       content: m.parts?.[0]?.text || ''
     })),
@@ -417,9 +440,9 @@ ${JSON.stringify(ctx)}`;
     replyText = replyText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
     if (!replyText) return null;
 
-    ownerChatHistory.push({ role: 'user', parts: [{ text: userText }] });
-    ownerChatHistory.push({ role: 'model', parts: [{ text: replyText }] });
-    if (ownerChatHistory.length > 16) ownerChatHistory.splice(0, ownerChatHistory.length - 16);
+    history.push({ role: 'user', parts: [{ text: userText }] });
+    history.push({ role: 'model', parts: [{ text: replyText }] });
+    if (history.length > 16) history.splice(0, history.length - 16);
 
     return replyText;
   } catch (err) {
@@ -428,14 +451,15 @@ ${JSON.stringify(ctx)}`;
   }
 }
 
-async function askGeminiOwnerAssistant(userText, ctx) {
+async function askGeminiOwnerAssistant(userText, ctx, phoneKey) {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return null;
 
   const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
   const arNow = getArNow();
+  const history = getChatHistory(phoneKey);
 
-  const systemPrompt = `Sos el asistente personal privado de Javier (dueño de Montec, servicio técnico y venta de celulares y PC en Mar del Plata, Montes Carballo 943).
+  const systemPrompt = `Sos el asistente personal privado de Montec (servicio técnico y venta de celulares y PC en Mar del Plata, Montes Carballo 943).
 Respondé SIEMPRE en español argentino natural, directo y conciso (formato WhatsApp, usando *negritas* y viñetas cortas, máximo ~15 líneas salvo que pida detalle).
 Usá ÚNICAMENTE los datos reales del sistema provistos abajo. Si un precio o dato no aparece en el contexto, decilo honestamente sin inventar números.
 Fecha y hora actual (Argentina): ${arNow.displayDate} ${arNow.displayTime}.
@@ -444,7 +468,7 @@ DATOS EN VIVO DE MONTEC:
 ${JSON.stringify(ctx)}`;
 
   const contents = [
-    ...ownerChatHistory.slice(-8),
+    ...history.slice(-8),
     { role: 'user', parts: [{ text: userText }] }
   ];
 
@@ -475,9 +499,9 @@ ${JSON.stringify(ctx)}`;
     const replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
     if (!replyText) return null;
 
-    ownerChatHistory.push({ role: 'user', parts: [{ text: userText }] });
-    ownerChatHistory.push({ role: 'model', parts: [{ text: replyText }] });
-    if (ownerChatHistory.length > 16) ownerChatHistory.splice(0, ownerChatHistory.length - 16);
+    history.push({ role: 'user', parts: [{ text: userText }] });
+    history.push({ role: 'model', parts: [{ text: replyText }] });
+    if (history.length > 16) history.splice(0, history.length - 16);
 
     return replyText;
   } catch (err) {
@@ -537,7 +561,8 @@ function buildFallbackShopReply(userText, ctx) {
 }
 
 async function handleIncomingOwnerCommand({ fromPhone, text }) {
-  if (!isOwnerPhone(fromPhone)) return;
+  const authorizedTarget = resolveAuthorizedPhone(fromPhone);
+  if (!authorizedTarget) return;
 
   const normalized = text
     .toLowerCase()
@@ -601,13 +626,13 @@ async function handleIncomingOwnerCommand({ fromPhone, text }) {
     // Conversación libre con IA (Nemotron prioritario, luego Gemini, luego fallback directo PostgreSQL)
     const ctx = await fetchLiveShopContext(text);
     const aiReply =
-      (await askNemotronOwnerAssistant(text, ctx)) ||
-      (await askGeminiOwnerAssistant(text, ctx));
+      (await askNemotronOwnerAssistant(text, ctx, authorizedTarget)) ||
+      (await askGeminiOwnerAssistant(text, ctx, authorizedTarget));
     reply = aiReply || buildFallbackShopReply(text, ctx);
   }
 
   if (reply) {
-    await sendWhatsAppMessage(OWNER_PHONE, reply, 'Javier (Asistente IA Montec)');
+    await sendWhatsAppMessage(authorizedTarget, reply, 'Asistente IA Montec');
   }
 }
 
