@@ -2,27 +2,13 @@ const fs = require('fs');
 
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
-// Credenciales
-const EMAIL = process.argv[2] || process.env.ARMAR_EMAIL || 'movilzonemdp1@gmail.com';
-const PASS = process.argv[3] || process.env.ARMAR_PASS || '2233036088';
+const DEFAULT_API_URL =
+  process.env.ARMAR_API_URL ||
+  'https://script.google.com/macros/s/AKfycbxVligV3hHeSdgV5FshHb7RzmdYJz5-2kEW0OwWuBpmdz1CjGPUQEqSuVcysmBVaGd08A/exec';
 
-const CATEGORIES_TO_SCRAPE = [
-  { id: 819, type: 'modulo', name: 'Módulos' },
-  { id: 824, type: 'bateria', name: 'Baterías' },
-  { id: 1593, type: 'bateria', name: 'Baterías 2' },
-  { id: 820, type: 'placa_carga', name: 'Placas de Carga' },
-  { id: 878, type: 'pin_carga', name: 'Pines de Carga' },
-  { id: 1166, type: 'pin_carga', name: 'Pines de Carga 2' },
-  { id: 854, type: 'camara', name: 'Cámaras' },
-  { id: 866, type: 'lente_camara', name: 'Lentes de Cámara' },
-  { id: 865, type: 'flex', name: 'Flex de Carga' },
-  { id: 821, type: 'flex', name: 'Flex de Power' },
-  { id: 879, type: 'flex', name: 'Flex Interconexión' }
-];
-
-function detectBrand(name) {
-  const u = name.toUpperCase();
-  if (u.includes('IPHONE') || u.includes('APPLE') || u.includes('IPAD')) return 'Apple';
+function detectBrand(name, marcaCampo = '') {
+  const u = `${name} ${marcaCampo}`.toUpperCase();
+  if (u.includes('IPHONE') || u.includes('APPLE') || u.includes('IPAD') || u.includes('MACBOOK')) return 'Apple';
   if (u.includes('SAMSUNG') || u.includes('GALAXY') || /\bSM-[A-Z0-9]+/i.test(u)) return 'Samsung';
   if (u.includes('MOTO') || u.includes('MOTOROLA')) return 'Motorola';
   if (u.includes('XIAOMI') || u.includes('REDMI') || u.includes('POCO')) return 'Xiaomi';
@@ -32,152 +18,110 @@ function detectBrand(name) {
   if (u.includes('ZTE') || u.includes('BLADE')) return 'ZTE';
   if (u.includes('LG')) return 'LG';
   if (u.includes('NOKIA')) return 'Nokia';
-  return 'Otros';
+  if (u.includes('HUAWEI') || u.includes('HONOR')) return 'Huawei';
+  if (u.includes('REALME') || u.includes('OPPO')) return 'Realme';
+  return marcaCampo ? String(marcaCampo).trim() : 'Otros';
 }
 
-async function loginArmar() {
-  console.log('1. Autenticando en Grupo Armar...');
-  const getRes = await fetch('https://grupoarmar.com.ar/ingresar', {
-    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
-  });
-
-  const rawCookies = getRes.headers.getSetCookie ? getRes.headers.getSetCookie() : [getRes.headers.get('set-cookie')];
-  const initialCookies = (rawCookies || []).map(c => c.split(';')[0]).join('; ');
-  const getHtml = await getRes.text();
-  const tokenMatch = getHtml.match(/<input[^>]*name="_token"[^>]*value="([^"]+)"/i);
-  if (!tokenMatch) throw new Error('No se encontró _token CSRF');
-  const token = tokenMatch[1];
-
-  const formData = new URLSearchParams();
-  formData.append('_token', token);
-  formData.append('email', EMAIL);
-  formData.append('pass', PASS);
-
-  const loginRes = await fetch('https://grupoarmar.com.ar/login', {
-    method: 'POST',
-    headers: {
-      'Cookie': initialCookies,
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'User-Agent': 'Mozilla/5.0',
-      'Referer': 'https://grupoarmar.com.ar/ingresar',
-      'Origin': 'https://grupoarmar.com.ar'
-    },
-    body: formData.toString(),
-    redirect: 'manual'
-  });
-
-  const loginSetCookies = loginRes.headers.getSetCookie ? loginRes.headers.getSetCookie() : [loginRes.headers.get('set-cookie')];
-  const cookieMap = {};
-  [...initialCookies.split('; '), ...(loginSetCookies || []).map(c => c.split(';')[0])].forEach(c => {
-    const [k, v] = c.split('=');
-    if (k && v) cookieMap[k.trim()] = v.trim();
-  });
-
-  const authCookies = Object.entries(cookieMap).map(([k, v]) => `${k}=${v}`).join('; ');
-  console.log('[OK] Sesión iniciada con éxito para:', EMAIL);
-  return authCookies;
-}
-
-async function scrapeCategory(cat, authCookies) {
-  try {
-    const url = `https://grupoarmar.com.ar/categoria/${cat.id}`;
-    const res = await fetch(url, {
-      headers: {
-        'Cookie': authCookies,
-        'User-Agent': 'Mozilla/5.0',
-        'Referer': 'https://grupoarmar.com.ar/'
-      }
-    });
-
-    const html = await res.text();
-    const productWraps = [...html.matchAll(/<div[^>]*class=["'][^"']*single-product-wrap[^"']*["'][\s\S]*?<\/div>\s*<\/div>\s*<\/div>/gi)].map(m => m[0]);
-
-    const items = [];
-    const seen = new Set();
-
-    for (const wrap of productWraps) {
-      const nameMatch = wrap.match(/class="product_name"[^>]*>([\s\S]*?)<\/a>/i);
-      const urlMatch = wrap.match(/href="(\/tienda\/articulo\/\d+)"/i);
-      const priceMatch = wrap.match(/class="new-price"[^>]*>\$?\s*([\d\.\,]+)/i);
-      const stockMatch = wrap.match(/class="product-details-ref"[^>]*>Stock:\s*<span class="([^"]*)">([^<]*)<\/span>/i);
-
-      if (nameMatch && priceMatch) {
-        const rawName = nameMatch[1].replace(/<[^>]+>/g, '').trim();
-        const artUrl = urlMatch ? `https://grupoarmar.com.ar${urlMatch[1]}` : '';
-        const skuMatch = artUrl.match(/\/(\d+)$/);
-        const sku = skuMatch ? skuMatch[1] : '';
-
-        // Precio
-        const strPrice = priceMatch[1].trim();
-        const price = parseFloat(strPrice.replace(/\./g, '').replace(',', '.'));
-
-        // Stock
-        const stockClass = stockMatch ? stockMatch[1].toLowerCase() : '';
-        const inStock = stockClass.includes('disponible') && !stockClass.includes('no');
-
-        const DOLAR_VENTA_REF = 1545;
-        const priceUsd = price;
-        const priceArs = Math.round(priceUsd * DOLAR_VENTA_REF);
-
-        if (price > 0 && !seen.has(sku || rawName)) {
-          seen.add(sku || rawName);
-          items.push({
-            name: rawName,
-            sku: sku,
-            brand: detectBrand(rawName),
-            part_type: cat.type,
-            price_usd: priceUsd,
-            price_lista_ars: priceArs,
-            price_cash_ars: priceArs, // Grupo Armar cotiza en USD, convertido a ARS con dolar venta ref
-            in_stock: inStock,
-            url: artUrl
-          });
-        }
-      }
-    }
-
-    console.log(`[OK] ${cat.name} (/categoria/${cat.id}): ${items.length} repuestos extraídos.`);
-    return items;
-  } catch (err) {
-    console.error(`[ERR] Error en categoría ${cat.id}:`, err.message);
-    return [];
+function detectPartType(name, categoria = '') {
+  const u = `${name} ${categoria}`.toUpperCase();
+  if (/MODULO|PANTALLA|DISPLAY|WUZIP/.test(u) && !/BATERIA|FLEX|TAPA|CAMARA|PIN DE CARGA|PLACA DE CARGA|GLASS|VIDRIO/.test(u)) {
+    return 'modulo';
   }
+  if (/BATERIA/.test(u)) return 'bateria';
+  if (/PLACA DE CARGA|SUBPLACA/.test(u)) return 'placa_carga';
+  if (/PIN DE CARGA/.test(u)) return 'pin_carga';
+  if (/LENTE DE CAMARA|VIDRIO DE CAMARA/.test(u)) return 'lente_camara';
+  if (/CAMARA/.test(u)) return 'camara';
+  if (/TAPA|BACK COVER|HOUSING|CARCAZA/.test(u)) return 'tapa';
+  if (/FLEX/.test(u)) return 'flex';
+  if (/PARLANTE|ALTAVOZ|BUZZER|AURICULAR/.test(u)) return 'parlante';
+  return 'repuesto';
+}
+
+async function resolveApiUrl() {
+  try {
+    const res = await fetch('https://www.grupoarmar.com.ar/config.js', {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (res.ok) {
+      const txt = await res.text();
+      const m = txt.match(/API_URL\s*=\s*['"]([^'"]+)['"]/i);
+      if (m && m[1]) return m[1].trim();
+    }
+  } catch {}
+  return DEFAULT_API_URL;
 }
 
 async function run() {
-  console.log('Iniciando extracción completa de Grupo Armar (grupoarmar.com.ar)...\n');
-  const authCookies = await loginArmar();
+  console.log('Iniciando extracción de Grupo Armar (API nueva www.grupoarmar.com.ar)...\n');
+  const apiUrl = await resolveApiUrl();
+  console.log('1. Consultando catálogo oficial:', apiUrl);
 
-  const allParts = [];
-  for (const cat of CATEGORIES_TO_SCRAPE) {
-    const parts = await scrapeCategory(cat, authCookies);
-    allParts.push(...parts);
-    await new Promise(r => setTimeout(r, 400));
+  const res = await fetch(apiUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+      'User-Agent': 'Mozilla/5.0'
+    },
+    body: JSON.stringify({ accion: 'webCatalogo' }),
+    signal: AbortSignal.timeout(30000)
+  });
+
+  if (!res.ok) {
+    throw new Error(`Grupo Armar devolvió HTTP ${res.status}`);
   }
 
-  // Eliminar duplicados globales por SKU
-  const uniqueParts = [];
-  const seenGlobal = new Set();
-  allParts.forEach(p => {
-    const key = p.sku || p.name;
-    if (!seenGlobal.has(key)) {
-      seenGlobal.add(key);
-      uniqueParts.push(p);
-    }
-  });
+  const data = await res.json();
+  const productos = Array.isArray(data?.productos) ? data.productos : [];
+  console.log(`[OK] Total de productos en tienda: ${productos.length}`);
 
+  const DOLAR_VENTA_REF = Number(data?.config?.dolar || process.env.DOLAR_FALLBACK_RATE || 1450);
+
+  const uniqueParts = [];
+  const seen = new Set();
+
+  for (const p of productos) {
+    const nombre = String(p.nombre || '').trim();
+    if (!nombre) continue;
+
+    const rubro = String(p.rubro || '').toLowerCase();
+    const categoria = String(p.categoria || '').toLowerCase();
+    const isRepuesto =
+      rubro.includes('repuesto') ||
+      /modulo|pantalla|bateria|placa de carga|subplaca|pin de carga|flex|camara|tapa|wuzip|parlante|buzzer|display/.test(
+        `${nombre} ${categoria}`.toLowerCase()
+      );
+
+    if (!isRepuesto) continue;
+
+    const precioArs = Math.round(Number(p.precio || 0));
+    if (precioArs <= 0) continue;
+
+    const id = String(p.id || p.codigo || nombre).trim();
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    uniqueParts.push({
+      name: nombre,
+      sku: String(p.codigo || p.id || ''),
+      brand: detectBrand(nombre, p.marca),
+      part_type: detectPartType(nombre, p.categoria),
+      category: String(p.categoria || ''),
+      price_usd: Number((precioArs / DOLAR_VENTA_REF).toFixed(2)),
+      price_lista_ars: precioArs,
+      price_cash_ars: precioArs,
+      in_stock: !Boolean(p.sinStock),
+      url: p.id ? `https://www.grupoarmar.com.ar/?p=${encodeURIComponent(p.id)}` : 'https://www.grupoarmar.com.ar/'
+    });
+  }
+
+  const inStockCount = uniqueParts.filter((p) => p.in_stock).length;
   console.log(`\n==============================================`);
   console.log(`TOTAL DE REPUESTOS DE GRUPO ARMAR: ${uniqueParts.length}`);
-  const inStockCount = uniqueParts.filter(p => p.in_stock).length;
   console.log(`En Stock: ${inStockCount} | Sin Stock: ${uniqueParts.length - inStockCount}`);
   console.log(`==============================================`);
-
-  const summary = {};
-  uniqueParts.forEach(p => {
-    const key = `${p.brand} (${p.part_type})`;
-    summary[key] = (summary[key] || 0) + 1;
-  });
-  console.log('Resumen:', summary);
 
   const outputData = {
     provider: 'Grupo Armar (grupoarmar.com.ar)',
@@ -210,4 +154,7 @@ export const GRUPOARMAR_PARTS = ${JSON.stringify(uniqueParts, null, 2)};
   console.log(' - src/data/grupoarmarParts.js');
 }
 
-run().catch(console.error);
+run().catch((err) => {
+  console.error('❌ Error scrapeando Grupo Armar:', err.message);
+  process.exit(1);
+});

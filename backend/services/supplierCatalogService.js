@@ -70,7 +70,7 @@ function loadSupplierCatalogs() {
     if (!fs.existsSync(fullPath)) continue;
     try {
       const raw = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
-      const list = Array.isArray(raw) ? raw : [];
+      const list = Array.isArray(raw) ? raw : Array.isArray(raw?.parts) ? raw.parts : [];
       for (const p of list) {
         const name = String(p.name || p.raw_name || '').trim();
         if (!name) continue;
@@ -84,6 +84,7 @@ function loadSupplierCatalogs() {
           name,
           brand,
           sku: String(p.sku || ''),
+          url: String(p.url || ''),
           costUsd,
           costArs: Math.round(costArs),
           inStock: p.in_stock !== false,
@@ -161,12 +162,16 @@ const STOP_WORDS = new Set([
   'de', 'el', 'la', 'un', 'en', 'y', 'o', 'me', 'mi', 'al', 'lo', 'a'
 ]);
 
+const SINGLE_CHAR_MODEL_TOKENS = new Set(['x', 's', 'e', 'g', 'm', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+
 export function searchSupplierParts(userQuery, { customRules = null, limit = 16 } = {}) {
   const catalog = loadSupplierCatalogs();
   if (catalog.length === 0) return [];
 
   const norm = normalizeText(userQuery);
-  const rawTokens = norm.split(' ').filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+  const rawTokens = norm
+    .split(' ')
+    .filter((w) => (w.length >= 2 || SINGLE_CHAR_MODEL_TOKENS.has(w)) && !STOP_WORDS.has(w));
   if (rawTokens.length === 0) return [];
 
   // Separar tokens de tipo de pieza vs tokens de modelo/marca
@@ -188,9 +193,15 @@ export function searchSupplierParts(userQuery, { customRules = null, limit = 16 
     const h = part.searchHaystack;
 
     // Todos los tokens del modelo deben aparecer en el nombre/marca
+    // Para tokens de 1 carácter (ej. "x", "7", "8"), exigir palabra completa (\bx\b)
     let allModelMatch = true;
     for (const mt of modelTokens) {
-      if (!h.includes(mt)) {
+      if (mt.length === 1) {
+        if (!new RegExp(`\\b${mt}\\b`).test(h)) {
+          allModelMatch = false;
+          break;
+        }
+      } else if (!h.includes(mt)) {
         allModelMatch = false;
         break;
       }
@@ -245,7 +256,8 @@ export function searchSupplierParts(userQuery, { customRules = null, limit = 16 
       costArs: p.costArs,
       costUsd: p.costUsd,
       suggestedClientPriceArs: suggestedPriceArs,
-      estimatedProfitArs: suggestedPriceArs > 0 && p.costArs > 0 ? suggestedPriceArs - p.costArs : 0
+      estimatedProfitArs: suggestedPriceArs > 0 && p.costArs > 0 ? suggestedPriceArs - p.costArs : 0,
+      url: p.url || ''
     };
   });
 }
