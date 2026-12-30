@@ -94,6 +94,7 @@ export default function LocalSettingsTab() {
   };
 
   const [formData, setFormData] = useState(() => buildCleanState(businessConfig));
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [savingStatus, setSavingStatus] = useState(null); // null | 'saving' | 'saved' | 'error'
   const [testingAfip, setTestingAfip] = useState(false);
   const [afipTestResult, setAfipTestResult] = useState(null);
@@ -120,15 +121,16 @@ export default function LocalSettingsTab() {
     }
   };
 
-  // Sincronizar formulario si cambia businessConfig externamente
+  // Sincronizar formulario si cambia businessConfig externamente (sin pisar cambios sin guardar del usuario)
   useEffect(() => {
-    if (businessConfig) {
+    if (businessConfig && !hasUnsavedChanges) {
       setFormData(buildCleanState(businessConfig));
     }
-  }, [businessConfig]);
+  }, [businessConfig, hasUnsavedChanges]);
 
   // Manejadores seguros de cambio
   const handleBusinessChange = (field, value) => {
+    setHasUnsavedChanges(true);
     setFormData(prev => ({
       ...prev,
       business: { ...(prev?.business || {}), [field]: value }
@@ -136,6 +138,7 @@ export default function LocalSettingsTab() {
   };
 
   const handleContactChange = (field, value) => {
+    setHasUnsavedChanges(true);
     setFormData(prev => ({
       ...prev,
       contact: { ...(prev?.contact || {}), [field]: value }
@@ -143,6 +146,7 @@ export default function LocalSettingsTab() {
   };
 
   const handleHoursChange = (field, value) => {
+    setHasUnsavedChanges(true);
     setFormData(prev => ({
       ...prev,
       hours: { ...(prev?.hours || {}), [field]: value }
@@ -150,6 +154,7 @@ export default function LocalSettingsTab() {
   };
 
   const handleAfipChange = (field, value) => {
+    setHasUnsavedChanges(true);
     setFormData(prev => ({
       ...prev,
       afip: { ...(prev?.afip || {}), [field]: value }
@@ -179,6 +184,7 @@ export default function LocalSettingsTab() {
       if (typeof updateBusinessConfig === 'function') {
         await updateBusinessConfig(formData);
       }
+      setHasUnsavedChanges(false);
       setSavingStatus('saved');
       setTimeout(() => setSavingStatus(null), 3500);
     } catch (err) {

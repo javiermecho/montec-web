@@ -661,7 +661,7 @@ export function DataProvider({ children }) {
           }
         } catch (e) {}
 
-        // 7. Sincronizar Configuración de Negocio y AFIP en PostgreSQL
+        // 7. Sincronizar Configuración de Negocio, Horarios, Plantillas y AFIP en PostgreSQL
         try {
           const remoteBusinessConfig = await api.getBusinessConfig();
           if (remoteBusinessConfig && typeof remoteBusinessConfig === 'object') {
@@ -669,9 +669,18 @@ export function DataProvider({ children }) {
               const merged = {
                 business: { ...DEFAULT_BUSINESS_CONFIG.business, ...(remoteBusinessConfig.business || {}) },
                 contact: { ...DEFAULT_BUSINESS_CONFIG.contact, ...(remoteBusinessConfig.contact || {}) },
-                afip: { ...DEFAULT_BUSINESS_CONFIG.afip, ...(remoteBusinessConfig.afip || {}) }
+                hours: { ...DEFAULT_BUSINESS_CONFIG.hours, ...(prev?.hours || {}), ...(remoteBusinessConfig.hours || {}) },
+                afip: { ...DEFAULT_BUSINESS_CONFIG.afip, ...(remoteBusinessConfig.afip || {}) },
+                whatsappTemplates: {
+                  ...DEFAULT_BUSINESS_CONFIG.whatsappTemplates,
+                  ...(prev?.whatsappTemplates || {}),
+                  ...(remoteBusinessConfig.whatsappTemplates || {})
+                }
               };
               try {
+                if (prev && JSON.stringify(prev) === JSON.stringify(merged)) {
+                  return prev;
+                }
                 localStorage.setItem(STORAGE_KEYS.BUSINESS_CONFIG, JSON.stringify(merged));
               } catch (e) {}
               return merged;
@@ -808,39 +817,42 @@ export function DataProvider({ children }) {
     }
   });
 
-  const updateBusinessConfig = (newConfig) => {
-    setBusinessConfig(prev => {
-      const base = prev || DEFAULT_BUSINESS_CONFIG;
-      const merged = {
-        business: {
-          ...(base.business || DEFAULT_BUSINESS_CONFIG.business),
-          ...(newConfig?.business || {})
-        },
-        contact: {
-          ...(base.contact || DEFAULT_BUSINESS_CONFIG.contact),
-          ...(newConfig?.contact || {})
-        },
-        hours: {
-          ...(base.hours || DEFAULT_BUSINESS_CONFIG.hours),
-          ...(newConfig?.hours || {})
-        },
-        afip: {
-          ...(base.afip || DEFAULT_BUSINESS_CONFIG.afip),
-          ...(newConfig?.afip || {})
-        },
-        whatsappTemplates: {
-          ...(base.whatsappTemplates || DEFAULT_BUSINESS_CONFIG.whatsappTemplates),
-          ...(newConfig?.whatsappTemplates || {})
-        }
-      };
-      try {
-        localStorage.setItem(STORAGE_KEYS.BUSINESS_CONFIG, JSON.stringify(merged));
-      } catch (e) {}
-      api.saveBusinessConfig(merged).catch(err => {
-        console.warn('⚠️ No se pudo sincronizar configuración con el servidor:', err);
-      });
-      return merged;
-    });
+  const updateBusinessConfig = async (newConfig) => {
+    const base = businessConfig || DEFAULT_BUSINESS_CONFIG;
+    const merged = {
+      business: {
+        ...(base.business || DEFAULT_BUSINESS_CONFIG.business),
+        ...(newConfig?.business || {})
+      },
+      contact: {
+        ...(base.contact || DEFAULT_BUSINESS_CONFIG.contact),
+        ...(newConfig?.contact || {})
+      },
+      hours: {
+        ...(base.hours || DEFAULT_BUSINESS_CONFIG.hours),
+        ...(newConfig?.hours || {})
+      },
+      afip: {
+        ...(base.afip || DEFAULT_BUSINESS_CONFIG.afip),
+        ...(newConfig?.afip || {})
+      },
+      whatsappTemplates: {
+        ...(base.whatsappTemplates || DEFAULT_BUSINESS_CONFIG.whatsappTemplates),
+        ...(newConfig?.whatsappTemplates || {})
+      }
+    };
+
+    setBusinessConfig(merged);
+    try {
+      localStorage.setItem(STORAGE_KEYS.BUSINESS_CONFIG, JSON.stringify(merged));
+    } catch (e) {}
+
+    try {
+      await api.saveBusinessConfig(merged);
+    } catch (err) {
+      console.warn('⚠️ No se pudo sincronizar configuración con el servidor:', err);
+      throw err;
+    }
   };
 
   const resetBusinessConfig = () => {
