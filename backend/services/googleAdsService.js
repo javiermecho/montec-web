@@ -1107,6 +1107,189 @@ export async function runOptimizationEngine() {
   };
 }
 
+/**
+ * Obtiene saldo prepago, métricas de ayer/hoy y estado de política de anuncios activos
+ * para alertas automáticas y resumen diario por WhatsApp.
+ */
+export async function getAccountAlertsSnapshot() {
+  const customerInstance = getCustomerClient();
+  const [metrics7d, searchTermsRes] = await Promise.all([
+    getDashboardMetrics('last_7_days').catch(() => null),
+    getSearchTerms('last_7_days').catch(() => ({ terms: [] }))
+  ]);
+
+  const snapshot = {
+    isLive: Boolean(customerInstance),
+    yesterday: { impressions: 0, clicks: 0, costArs: 0, avgCpcArs: 0, conversions: 0 },
+    today: { impressions: 0, clicks: 0, costArs: 0, conversions: 0 },
+    last7Days: {
+      impressions: metrics7d?.summary?.totalImpressions || 0,
+      clicks: metrics7d?.summary?.totalClicks || 0,
+      costArs: metrics7d?.summary?.totalCost || 0,
+      avgCpcArs: metrics7d?.summary?.avgCpc || 0,
+      conversions: metrics7d?.summary?.totalConversions || 0
+    },
+    activeCampaigns: [],
+    dailyBudgetTotalArs: 0,
+    remainingBalanceArs: null,
+    policyIssues: [],
+    topSearchTerms: (searchTermsRes?.terms || []).slice(0, 8)
+  };
+
+  if (!customerInstance) {
+    return snapshot;
+  }
+
+  const { customer } = customerInstance;
+
+  // 1. Saldo prepago (account_budget)
+  try {
+    const budgetRows = await customer.query(`
+      SELECT
+        account_budget.id,
+        account_budget.name,
+        account_budget.status,
+        account_budget.approved_spending_limit_micros,
+        account_budget.adjusted_spending_limit_micros,
+        account_budget.amount_served_micros
+      FROM account_budget
+      WHERE account_budget.status = 'APPROVED'
+    `);
+    let totalRemaining = 0;
+    let foundLimit = false;
+    for (const r of budgetRows) {
+      const ab = r.account_budget || {};
+      const limitMicros = Number(
+        ab.adjusted_spending_limit_micros || ab.approved_spending_limit_micros || 0
+      );
+      const servedMicros = Number(ab.amount_served_micros || 0);
+      if (limitMicros > 0) {
+        foundLimit = true;
+        totalRemaining += Math.max(0, (limitMicros - servedMicros) / 1_000_000);
+      }
+    }
+    if (foundLimit) {
+      snapshot.remainingBalanceArs = Math.round(totalRemaining * 100) / 100;
+    }
+  } catch (err) {
+    console.warn('⚠️ [Google Ads Alerts] No se pudo consultar account_budget:', err.message);
+  }
+
+  // 2. Métricas de AYER en campañas habilitadas
+  try {
+    const yRows = await customer.query(`
+      SELECT
+        campaign.id,
+        campaign.name,
+        campaign.status,
+        campaign_budget.amount_micros,
+        metrics.impressions,
+        metrics.clicks,
+        metrics.cost_micros,
+        metrics.conversions
+      FROM campaign
+      WHERE segments.date DURING YESTERDAY
+        AND campaign.status = 'ENABLED'
+    `);
+    let yCostMicros = 0;
+    for (const r of yRows) {
+      const m = r.metrics || {};
+      const impr = Number(m.impressions || 0);
+      const clicks = Number(m.clicks || 0);
+      const costM = Number(m.cost_micros || 0);
+      const conv = Number(m.conversions || 0);
+      const dailyBudget = Number(r.campaign_budget?.amount_micros || 0) / 1_000_000;
+
+      snapshot.yesterday.impressions += impr;
+      snapshot.yesterday.clicks += clicks;
+      yCostMicros += costM;
+      snapshot.yesterday.conversions += conv;
+      snapshot.dailyBudgetTotalArs += dailyBudget;
+
+      snapshot.activeCampaigns.push({
+        id: String(r.campaign?.id || ''),
+        name: r.campaign?.name || 'Campaña',
+        dailyBudgetArs: dailyBudget,
+        impressions: impr,
+        clicks,
+        costArs: Math.round((costM / 1_000_000) * 100) / 100,
+        conversions: conv
+      });
+    }
+    snapshot.yesterday.costArs = Math.round((yCostMicros / 1_000_000) * 100) / 100;
+    snapshot.yesterday.avgCpcArs =
+      snapshot.yesterday.clicks > 0
+        ? Math.round((snapshot.yesterday.costArs / snapshot.yesterday.clicks) * 100) / 100
+        : 0;
+  } catch (err) {
+    console.warn('⚠️ [Google Ads Alerts] Error consultando métricas de ayer:', err.message);
+  }
+
+  // 3. Métricas de HOY
+  try {
+    const tRows = await customer.query(`
+      SELECT
+        metrics.impressions,
+        metrics.clicks,
+        metrics.cost_micros,
+        metrics.conversions
+      FROM campaign
+      WHERE segments.date DURING TODAY
+        AND campaign.status = 'ENABLED'
+    `);
+    let tCostMicros = 0;
+    for (const r of tRows) {
+      const m = r.metrics || {};
+      snapshot.today.impressions += Number(m.impressions || 0);
+      snapshot.today.clicks += Number(m.clicks || 0);
+      tCostMicros += Number(m.cost_micros || 0);
+      snapshot.today.conversions += Number(m.conversions || 0);
+    }
+    snapshot.today.costArs = Math.round((tCostMicros / 1_000_000) * 100) / 100;
+  } catch (err) {
+    console.warn('⚠️ [Google Ads Alerts] Error consultando métricas de hoy:', err.message);
+  }
+
+  // 4. Chequeo de políticas en anuncios activos de campañas habilitadas
+  try {
+    const adRows = await customer.query(`
+      SELECT
+        campaign.name,
+        ad_group.name,
+        ad_group_ad.ad.id,
+        ad_group_ad.policy_summary.approval_status,
+        ad_group_ad.policy_summary.policy_topic_entries
+      FROM ad_group_ad
+      WHERE campaign.status = 'ENABLED'
+        AND ad_group.status = 'ENABLED'
+        AND ad_group_ad.status = 'ENABLED'
+    `);
+    for (const r of adRows) {
+      const ps = r.ad_group_ad?.policy_summary || {};
+      const status = String(ps.approval_status || '');
+      const isBad =
+        status === 'DISAPPROVED' ||
+        status === '4' ||
+        status === 'AREA_OF_INTEREST_ONLY' ||
+        (Array.isArray(ps.policy_topic_entries) && ps.policy_topic_entries.length > 0 && status !== 'APPROVED' && status !== '2');
+
+      if (isBad) {
+        const topics = (ps.policy_topic_entries || []).map((t) => t.topic).filter(Boolean);
+        snapshot.policyIssues.push({
+          campaignName: r.campaign?.name || 'Campaña',
+          adGroupName: r.ad_group?.name || 'Grupo',
+          status,
+          topics
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('⚠️ [Google Ads Alerts] Error consultando políticas de anuncios:', err.message);
+  }
+
+  return snapshot;
+}
+
 export default {
   checkConnectionStatus,
   getDashboardMetrics,
@@ -1119,5 +1302,6 @@ export default {
   loadCredentialsFromDb,
   getAutoPilotConfig,
   updateAutoPilotConfig,
-  runOptimizationEngine
+  runOptimizationEngine,
+  getAccountAlertsSnapshot
 };

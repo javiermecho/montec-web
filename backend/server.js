@@ -61,6 +61,10 @@ import {
   getHostedMedia,
   generateAiImage
 } from './services/instagramService.js';
+import {
+  initGoogleAdsWhatsappAlerts,
+  sendManualGoogleAdsWhatsAppReport
+} from './services/googleAdsWhatsappAlertsService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3884,6 +3888,16 @@ app.post('/api/instagram/generate-image', requireAuth, async (req, res) => {
   }
 });
 
+app.post('/api/google-ads/send-whatsapp-report', requireAuth, async (req, res) => {
+  try {
+    const { phone } = req.body || {};
+    const result = await sendManualGoogleAdsWhatsAppReport(phone || '');
+    res.json({ success: true, ...result });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
 // Inicio del servidor en 0.0.0.0 para compatibilidad total con contenedores (Railway, Docker)
 app.listen(PORT, '0.0.0.0', async () => {
   console.log(`
@@ -3903,6 +3917,7 @@ app.listen(PORT, '0.0.0.0', async () => {
     await loadCredentialsFromDb();
     await initWhatsAppService({ query });
     await initInstagramService({ query, isDbConnected });
+    await initGoogleAdsWhatsappAlerts({ query, isDbConnected });
   } catch (e) {
     console.warn('⚠️ No se pudo auto-inicializar esquema al arranque:', e.message);
   }

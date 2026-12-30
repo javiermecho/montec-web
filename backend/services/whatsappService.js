@@ -19,6 +19,13 @@ let connectedName = null;
 let lastError = null;
 let poolRef = null;
 let saveTimer = null;
+const incomingMessageHandlers = new Set();
+
+export function registerIncomingMessageHandler(handler) {
+  if (typeof handler === 'function') {
+    incomingMessageHandlers.add(handler);
+  }
+}
 
 function formatArPhone(raw = '') {
   let digits = String(raw).replace(/\D/g, '');
@@ -144,6 +151,33 @@ export async function connectWhatsApp(force = false) {
             [nextStatus, msgId]
           );
         } catch {}
+      }
+    }
+  });
+
+  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+    if (type !== 'notify' || !Array.isArray(messages) || incomingMessageHandlers.size === 0) return;
+    for (const msg of messages) {
+      if (!msg || msg.key?.fromMe) continue;
+      const remoteJid = msg.key?.remoteJid || '';
+      const remoteJidAlt = msg.key?.remoteJidAlt || '';
+      if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') continue;
+
+      const text = (
+        msg.message?.conversation ||
+        msg.message?.extendedTextMessage?.text ||
+        msg.message?.imageMessage?.caption ||
+        ''
+      ).trim();
+      if (!text) continue;
+
+      const fromPhone = (remoteJidAlt || remoteJid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+      for (const handler of incomingMessageHandlers) {
+        try {
+          await handler({ fromPhone, remoteJid, text });
+        } catch (err) {
+          console.warn('⚠️ [WhatsApp Handler] Error procesando mensaje entrante:', err.message);
+        }
       }
     }
   });
