@@ -17,6 +17,9 @@ const LOW_BALANCE_ARS = Number(process.env.ADS_LOW_BALANCE_ARS || 10000);
 const CRITICAL_BALANCE_ARS = Number(process.env.ADS_CRITICAL_BALANCE_ARS || 5000);
 const STATE_DB_KEY = 'google_ads_wa_alerts_state';
 
+// Memoria corta de conversación con el dueño (últimos 8 turnos)
+const ownerChatHistory = [];
+
 let dbQuery = null;
 let dbIsConnected = () => false;
 let schedulerTimer = null;
@@ -218,6 +221,242 @@ function isOwnerPhone(rawIncomingPhone) {
   return ownerTail.length >= 10 && cleanIn.endsWith(ownerTail);
 }
 
+function extractSearchTokens(text) {
+  const stop = new Set([
+    'hola', 'che', 'que', 'cual', 'cuales', 'como', 'cuanto', 'sale', 'cuesta', 'precio',
+    'presupuesto', 'tengo', 'tenemos', 'hay', 'stock', 'para', 'del', 'las', 'los', 'una',
+    'uno', 'con', 'por', 'favor', 'podes', 'decirme', 'cambiar', 'cambio', 'reparacion',
+    'reparaciones', 'pendiente', 'pendientes', 'hoy', 'ayer', 'mes', 'semana', 'local',
+    'taller', 'venta', 'ventas', 'celular', 'celu', 'pantalla', 'modulo', 'bateria', 'pin'
+  ]);
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !stop.has(w))
+    .slice(0, 4);
+}
+
+async function fetchLiveShopContext(userText) {
+  const ctx = {
+    pendingOrders: [],
+    salesToday: { count: 0, total: 0 },
+    sales7d: { count: 0, total: 0 },
+    matchedParts: [],
+    matchedInventory: [],
+    ads: null
+  };
+
+  const norm = userText
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (dbQuery && dbIsConnected()) {
+    try {
+      const ordRes = await dbQuery(`
+        SELECT order_number, client_name, device_model, status, budget_total, balance_due,
+               service_data->>'problem' AS problem, updated_at
+        FROM repair_orders
+        WHERE LOWER(COALESCE(status, '')) NOT IN ('delivered', 'entregado', 'cancelled', 'cancelado', 'retirado')
+        ORDER BY updated_at DESC
+        LIMIT 25
+      `);
+      ctx.pendingOrders = ordRes.rows || [];
+    } catch (err) {
+      console.warn('⚠️ [WA Assistant] Error leyendo repair_orders:', err.message);
+    }
+
+    try {
+      const sToday = await dbQuery(`
+        SELECT COUNT(*)::int AS cnt, COALESCE(SUM(total), 0)::numeric AS tot
+        FROM sales
+        WHERE COALESCE(is_budget, FALSE) = FALSE
+          AND (created_at AT TIME ZONE 'America/Argentina/Buenos_Aires')::date =
+              (NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
+      `);
+      ctx.salesToday = {
+        count: Number(sToday.rows?.[0]?.cnt || 0),
+        total: Number(sToday.rows?.[0]?.tot || 0)
+      };
+
+      const s7d = await dbQuery(`
+        SELECT COUNT(*)::int AS cnt, COALESCE(SUM(total), 0)::numeric AS tot
+        FROM sales
+        WHERE COALESCE(is_budget, FALSE) = FALSE
+          AND created_at >= NOW() - INTERVAL '7 days'
+      `);
+      ctx.sales7d = {
+        count: Number(s7d.rows?.[0]?.cnt || 0),
+        total: Number(s7d.rows?.[0]?.tot || 0)
+      };
+    } catch (err) {
+      console.warn('⚠️ [WA Assistant] Error leyendo sales:', err.message);
+    }
+
+    const tokens = extractSearchTokens(userText);
+    if (tokens.length > 0) {
+      try {
+        const conds = tokens.map((_, i) => `(raw_name ILIKE $${i + 1} OR normalized_model ILIKE $${i + 1} OR brand ILIKE $${i + 1})`);
+        const params = tokens.map((t) => `%${t}%`);
+        const pRes = await dbQuery(
+          `SELECT raw_name, brand, category, base_cost, final_price, in_stock
+           FROM replacement_parts
+           WHERE ${conds.join(' AND ')}
+           ORDER BY in_stock DESC, final_price ASC
+           LIMIT 12`,
+          params
+        );
+        ctx.matchedParts = pRes.rows || [];
+      } catch (err) {
+        console.warn('⚠️ [WA Assistant] Error buscando replacement_parts:', err.message);
+      }
+
+      try {
+        const condsInv = tokens.map((_, i) => `(name ILIKE $${i + 1} OR category ILIKE $${i + 1} OR COALESCE(compatible,'') ILIKE $${i + 1})`);
+        const paramsInv = tokens.map((t) => `%${t}%`);
+        const iRes = await dbQuery(
+          `SELECT name, category, price, stock
+           FROM inventory
+           WHERE ${condsInv.join(' AND ')}
+           ORDER BY stock DESC, price ASC
+           LIMIT 10`,
+          paramsInv
+        );
+        ctx.matchedInventory = iRes.rows || [];
+      } catch (err) {
+        console.warn('⚠️ [WA Assistant] Error buscando inventory:', err.message);
+      }
+    }
+  }
+
+  if (/(ads|google|campana|clic|saldo|publicidad|pauta|conversion)/.test(norm)) {
+    try {
+      const snap = await getAccountAlertsSnapshot();
+      const bal = computeEffectiveBalance(snap);
+      ctx.ads = {
+        yesterday: snap.yesterday,
+        today: snap.today,
+        last7Days: snap.last7Days,
+        remainingBalanceArs: bal.amount,
+        policyIssues: snap.policyIssues
+      };
+    } catch {}
+  }
+
+  return ctx;
+}
+
+async function askGeminiOwnerAssistant(userText, ctx) {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) return null;
+
+  const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+  const arNow = getArNow();
+
+  const systemPrompt = `Sos el asistente personal privado de Javier (dueño de Montec, servicio técnico y venta de celulares y PC en Mar del Plata, Montes Carballo 943).
+Respondé SIEMPRE en español argentino natural, directo y conciso (formato WhatsApp, usando *negritas* y viñetas cortas, máximo ~15 líneas salvo que pida detalle).
+Usá ÚNICAMENTE los datos reales del sistema provistos abajo. Si un precio o dato no aparece en el contexto, decilo honestamente sin inventar números.
+Fecha y hora actual (Argentina): ${arNow.displayDate} ${arNow.displayTime}.
+
+DATOS EN VIVO DE MONTEC:
+${JSON.stringify(ctx)}`;
+
+  const contents = [
+    ...ownerChatHistory.slice(-8),
+    { role: 'user', parts: [{ text: userText }] }
+  ];
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents,
+          generationConfig: { temperature: 0.4, maxOutputTokens: 700 }
+        }),
+        signal: AbortSignal.timeout(20000)
+      }
+    );
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(`⚠️ [WA Assistant] Gemini HTTP ${res.status}:`, errText.slice(0, 160));
+      return null;
+    }
+
+    const data = await res.json();
+    const replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    if (!replyText) return null;
+
+    ownerChatHistory.push({ role: 'user', parts: [{ text: userText }] });
+    ownerChatHistory.push({ role: 'model', parts: [{ text: replyText }] });
+    if (ownerChatHistory.length > 16) ownerChatHistory.splice(0, ownerChatHistory.length - 16);
+
+    return replyText;
+  } catch (err) {
+    console.warn('⚠️ [WA Assistant] Error llamando a Gemini:', err.message);
+    return null;
+  }
+}
+
+function buildFallbackShopReply(userText, ctx) {
+  const norm = userText
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (/(reparacion|pendiente|orden|taller|equipo|trabajo|entregar)/.test(norm)) {
+    if (ctx.pendingOrders.length === 0) {
+      return '🔧 No tenés órdenes pendientes registradas en este momento en Montec Taller.';
+    }
+    const lines = [`🔧 *Reparaciones pendientes (${ctx.pendingOrders.length}):*`];
+    for (const o of ctx.pendingOrders.slice(0, 12)) {
+      const saldoTxt = Number(o.balance_due || 0) > 0 ? ` · Saldo ${fmtArs(o.balance_due)}` : '';
+      lines.push(`• *#${o.order_number}* — ${o.device_model} (${o.client_name}) [${o.status}]${saldoTxt}`);
+    }
+    return lines.join('\n');
+  }
+
+  if (/(venta|vendimo|caja|factura|ingreso)/.test(norm)) {
+    return [
+      '💰 *Ventas Montec:*',
+      `• Hoy: *${ctx.salesToday.count}* ventas — *${fmtArs(ctx.salesToday.total)}*`,
+      `• Últimos 7 días: *${ctx.sales7d.count}* ventas — *${fmtArs(ctx.sales7d.total)}*`
+    ].join('\n');
+  }
+
+  if (ctx.matchedParts.length > 0 || ctx.matchedInventory.length > 0) {
+    const lines = ['🛠️ *Resultados en catálogo de Montec:*'];
+    for (const p of ctx.matchedParts.slice(0, 6)) {
+      lines.push(
+        `• ${p.raw_name}: *${fmtArs(p.final_price)}* (costo ${fmtArs(p.base_cost)}) ${
+          p.in_stock ? '✅' : '⚠️ sin stock'
+        }`
+      );
+    }
+    for (const i of ctx.matchedInventory.slice(0, 5)) {
+      lines.push(`• [Stock ${i.stock}] ${i.name}: *${fmtArs(i.price)}*`);
+    }
+    return lines.join('\n');
+  }
+
+  return [
+    '🤖 Puedo ayudarte con datos reales del local y Google Ads:',
+    '• Escribime *"reparaciones pendientes"*, *"ventas de hoy"* o el modelo de un repuesto (ej: *"precio modulo a54"*).',
+    '• Comandos Ads: *resumen*, *saldo*, *terminos*, *recarga 25000*.',
+    '',
+    '_Tip: si cargás `GEMINI_API_KEY` en Railway, además charlamos 100% libre con IA._'
+  ].join('\n');
+}
+
 async function handleIncomingOwnerCommand({ fromPhone, text }) {
   if (!isOwnerPhone(fromPhone)) return;
 
@@ -269,20 +508,25 @@ async function handleIncomingOwnerCommand({ fromPhone, text }) {
     reply = buildSearchTermsMessage(snap);
   } else if (/^(ayuda|menu|comandos)$/.test(normalized)) {
     reply = [
-      '🤖 *Asistente Google Ads Montec*',
-      'Escribime cualquiera de estas palabras:',
-      '• *resumen* — métricas, saldo y estado de anuncios',
-      '• *saldo* — saldo prepago disponible y gasto de hoy/ayer',
-      '• *terminos* — búsquedas reales de clientes (7 días)',
-      '• *recarga 25000* — suma una recarga a tu saldo',
-      '• *fijar saldo 20657* — fija tu saldo exacto de Facturación',
+      '🤖 *Asistente IA Montec (solo tu número)*',
+      'Podés hablarme normal sobre el local o usar atajos:',
+      '• *"¿Qué reparaciones pendientes tengo?"*',
+      '• *"¿Cuánto vendimos hoy?"*',
+      '• *"¿Cuánto sale el módulo de A54?"*',
+      '• *resumen* / *saldo* / *terminos* (Google Ads)',
+      '• *recarga 25000* / *fijar saldo 20657*',
       '',
-      `⏰ Además te mando el resumen automático todos los días a las ${DAILY_REPORT_TIME} hs y te aviso si el saldo baja de ${fmtArs(LOW_BALANCE_ARS)}.`
+      `⏰ Resumen automático todos los días a las ${DAILY_REPORT_TIME} hs.`
     ].join('\n');
+  } else {
+    // Conversación libre con IA + datos reales de PostgreSQL (reparaciones, ventas, repuestos, stock y Ads)
+    const ctx = await fetchLiveShopContext(text);
+    const aiReply = await askGeminiOwnerAssistant(text, ctx);
+    reply = aiReply || buildFallbackShopReply(text, ctx);
   }
 
   if (reply) {
-    await sendWhatsAppMessage(OWNER_PHONE, reply, 'Javier (Alertas Google Ads)');
+    await sendWhatsAppMessage(OWNER_PHONE, reply, 'Javier (Asistente IA Montec)');
   }
 }
 
