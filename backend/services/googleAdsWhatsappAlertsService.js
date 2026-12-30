@@ -5,6 +5,7 @@
  */
 
 import { getAccountAlertsSnapshot } from './googleAdsService.js';
+import { searchSupplierParts } from './supplierCatalogService.js';
 import {
   sendWhatsAppMessage,
   getWhatsAppStatus,
@@ -408,17 +409,52 @@ function extractSearchTokens(text) {
     .slice(0, 4);
 }
 
+async function notifyOtherAuthorizedUsers(senderPhone, message) {
+  const senderTail = String(senderPhone || '').replace(/\D/g, '').slice(-10);
+  for (const user of AUTHORIZED_USERS) {
+    const userTail = user.phone.slice(-10);
+    if (userTail && userTail !== senderTail) {
+      try {
+        await sendWhatsAppMessage(user.phone, message, `${user.name} (Agenda Montec)`);
+      } catch (err) {
+        console.warn(`⚠️ [Agenda Sync] No se pudo avisar a ${user.name}:`, err.message);
+      }
+    }
+  }
+}
+
+async function getPricingRulesFromDb() {
+  if (!dbQuery || !dbIsConnected()) return null;
+  try {
+    const res = await dbQuery("SELECT value FROM app_settings WHERE key = 'pricing_rules'");
+    if (res.rows.length > 0 && res.rows[0].value) {
+      return typeof res.rows[0].value === 'string'
+        ? JSON.parse(res.rows[0].value)
+        : res.rows[0].value;
+    }
+  } catch {}
+  return null;
+}
+
 async function fetchLiveShopContext(userText) {
   const ctx = {
     pendingOrders: [],
     salesToday: { count: 0, total: 0 },
     sales7d: { count: 0, total: 0 },
+    supplierCatalogMatches: [],
     matchedParts: [],
     matchedInventory: [],
     pendingTasks: [],
     recentDoneTasks: [],
     ads: null
   };
+
+  try {
+    const customRules = await getPricingRulesFromDb();
+    ctx.supplierCatalogMatches = searchSupplierParts(userText, { customRules, limit: 16 });
+  } catch (err) {
+    console.warn('⚠️ [WA Assistant] Error buscando en proveedores:', err.message);
+  }
 
   try {
     const [pTasks, dTasks] = await Promise.all([listTasks('pending', 20), listTasks('done', 10)]);
@@ -567,9 +603,12 @@ async function askNemotronOwnerAssistant(userText, ctx, phoneKey) {
 
   const arNow = getArNow();
   const history = getChatHistory(phoneKey);
-  const systemPrompt = `Sos el asistente personal privado de Montec (servicio técnico y venta de celulares y PC en Mar del Plata, Montes Carballo 943).
-Respondé SIEMPRE en español argentino natural, directo y conciso (formato WhatsApp, usando *negritas* y viñetas cortas, máximo ~15 líneas salvo que pida detalle).
+  const systemPrompt = `Sos el asistente personal privado de Montec (servicio técnico y venta de celulares y PC en Mar del Plata, Montes Carballo 943). Hablás con Javier y Ayelén.
+Respondé SIEMPRE en español argentino natural, directo y conciso (formato WhatsApp, usando *negritas* y viñetas cortas, máximo ~18 líneas salvo que pida detalle).
 Usá ÚNICAMENTE los datos reales del sistema provistos abajo. Si un precio o dato no aparece en el contexto, decilo honestamente sin inventar números.
+Reglas clave:
+- Si preguntan por un repuesto, quién lo tiene o cuánto cotizar/pasar al cliente, mirá \`supplierCatalogMatches\` (son los catálogos reales de CellStore, Grupo Armar, SmartSupply y SoulFix): indicá claramente el *Proveedor*, si está *En stock*, el *Costo* del repuesto y el *Precio sugerido al cliente* (\`suggestedClientPriceArs\`, que ya incluye la mano de obra y margen de Montec).
+- Si preguntan por tareas/compras/agenda, mirá \`pendingTasks\` y \`recentDoneTasks\` (la agenda es compartida entre Javier y Ayelén).
 Fecha y hora actual (Argentina): ${arNow.displayDate} ${arNow.displayTime}.
 
 DATOS EN VIVO DE MONTEC:
@@ -636,9 +675,12 @@ async function askGeminiOwnerAssistant(userText, ctx, phoneKey) {
   const arNow = getArNow();
   const history = getChatHistory(phoneKey);
 
-  const systemPrompt = `Sos el asistente personal privado de Montec (servicio técnico y venta de celulares y PC en Mar del Plata, Montes Carballo 943).
-Respondé SIEMPRE en español argentino natural, directo y conciso (formato WhatsApp, usando *negritas* y viñetas cortas, máximo ~15 líneas salvo que pida detalle).
+  const systemPrompt = `Sos el asistente personal privado de Montec (servicio técnico y venta de celulares y PC en Mar del Plata, Montes Carballo 943). Hablás con Javier y Ayelén.
+Respondé SIEMPRE en español argentino natural, directo y conciso (formato WhatsApp, usando *negritas* y viñetas cortas, máximo ~18 líneas salvo que pida detalle).
 Usá ÚNICAMENTE los datos reales del sistema provistos abajo. Si un precio o dato no aparece en el contexto, decilo honestamente sin inventar números.
+Reglas clave:
+- Si preguntan por un repuesto, quién lo tiene o cuánto cotizar/pasar al cliente, mirá \`supplierCatalogMatches\` (son los catálogos reales de CellStore, Grupo Armar, SmartSupply y SoulFix): indicá claramente el *Proveedor*, si está *En stock*, el *Costo* del repuesto y el *Precio sugerido al cliente* (\`suggestedClientPriceArs\`, que ya incluye la mano de obra y margen de Montec).
+- Si preguntan por tareas/compras/agenda, mirá \`pendingTasks\` y \`recentDoneTasks\` (la agenda es compartida entre Javier y Ayelén).
 Fecha y hora actual (Argentina): ${arNow.displayDate} ${arNow.displayTime}.
 
 DATOS EN VIVO DE MONTEC:
@@ -713,6 +755,18 @@ function buildFallbackShopReply(userText, ctx) {
     ].join('\n');
   }
 
+  if (ctx.supplierCatalogMatches.length > 0) {
+    const lines = ['🛠️ *Proveedores y Cotización Montec:*'];
+    for (const p of ctx.supplierCatalogMatches.slice(0, 8)) {
+      lines.push(
+        `• *[${p.provider}]* ${p.name} ${p.inStock ? '✅' : '❌ Sin stock'}\n  Costo: ${fmtArs(
+          p.costArs
+        )} → *Pasar al cliente: ${fmtArs(p.suggestedClientPriceArs)}*`
+      );
+    }
+    return lines.join('\n');
+  }
+
   if (ctx.matchedParts.length > 0 || ctx.matchedInventory.length > 0) {
     const lines = ['🛠️ *Resultados en catálogo de Montec:*'];
     for (const p of ctx.matchedParts.slice(0, 6)) {
@@ -762,17 +816,35 @@ async function handleIncomingOwnerCommand({ fromPhone, text }) {
   if (addCompraMatch) {
     const t = await addTask({ category: 'compra', title: addCompraMatch[1], createdBy: senderName });
     reply = `🛒 *Compra anotada (#${t.id})*\n• ${t.title}\n_Anotado por ${senderName}. Para marcar hecha: *hecha ${t.id}*_`;
+    await notifyOtherAuthorizedUsers(
+      authorizedTarget,
+      `🛒 *${senderName} anotó una compra (#${t.id}):*\n• ${t.title}`
+    );
   } else if (addSolucionarMatch) {
     const t = await addTask({ category: 'solucionar', title: addSolucionarMatch[1], createdBy: senderName });
     reply = `🛠️ *Pendiente a solucionar (#${t.id})*\n• ${t.title}\n_Anotado por ${senderName}. Para marcar hecha: *hecha ${t.id}*_`;
+    await notifyOtherAuthorizedUsers(
+      authorizedTarget,
+      `🛠️ *${senderName} anotó algo a solucionar (#${t.id}):*\n• ${t.title}`
+    );
   } else if (addTareaMatch) {
     const t = await addTask({ category: 'tarea', title: addTareaMatch[1], createdBy: senderName });
     reply = `📌 *Tarea agendada (#${t.id})*\n• ${t.title}\n_Anotado por ${senderName}. Para marcar hecha: *hecha ${t.id}*_`;
+    await notifyOtherAuthorizedUsers(
+      authorizedTarget,
+      `📌 *${senderName} agendó una tarea (#${t.id}):*\n• ${t.title}`
+    );
   } else if (doneTaskMatch) {
     const updated = await completeTask(doneTaskMatch[1], senderName);
-    reply = updated
-      ? `✅ *¡Tarea #${updated.id} completada por ${senderName}!*\n• ${updated.title}`
-      : `⚠️ No encontré ninguna tarea con el número *#${doneTaskMatch[1]}*. Escribí *tareas* para ver los números.`;
+    if (updated) {
+      reply = `✅ *¡Tarea #${updated.id} completada por ${senderName}!*\n• ${updated.title}`;
+      await notifyOtherAuthorizedUsers(
+        authorizedTarget,
+        `✅ *${senderName} completó la tarea #${updated.id}:*\n• ${updated.title}`
+      );
+    } else {
+      reply = `⚠️ No encontré ninguna tarea con el número *#${doneTaskMatch[1]}*. Escribí *tareas* para ver los números.`;
+    }
   } else if (delTaskMatch) {
     const removed = await deleteTask(delTaskMatch[1]);
     reply = removed
