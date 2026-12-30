@@ -53,10 +53,12 @@ function loadSupplierCatalogs() {
   if (cachedParts) return cachedParts;
 
   const candidateDirs = [
-    path.resolve(__dirname, '../../src/data'),
-    path.resolve(__dirname, '../data')
+    path.resolve(__dirname, '../data'),
+    path.resolve(__dirname, '../../src/data')
   ];
-  const dataDir = candidateDirs.find((d) => fs.existsSync(path.join(d, 'smartsupplyParts.json')));
+  const dataDir = candidateDirs.find((d) =>
+    fs.existsSync(path.join(d, 'grupoarmarParts.json')) || fs.existsSync(path.join(d, 'smartsupplyParts.json'))
+  );
 
   if (!dataDir) {
     console.warn('⚠️ [SupplierCatalog] No se encontró directorio src/data con catálogos JSON.');
@@ -303,8 +305,11 @@ export async function runDailySupplierScrape({ reason = 'manual' } = {}) {
   }
   scraperBusy = true;
 
+  const backendRoot = path.resolve(__dirname, '..');
   const projectRoot = path.resolve(__dirname, '../..');
-  const scriptsDir = path.join(projectRoot, 'scripts');
+  const useBackendScripts = fs.existsSync(path.join(backendRoot, 'scripts', 'scrape_grupoarmar.cjs'));
+  const runCwd = useBackendScripts ? backendRoot : projectRoot;
+  const scriptsDir = path.join(runCwd, 'scripts');
   const startedAt = Date.now();
   const providerResults = {};
 
@@ -320,7 +325,7 @@ export async function runDailySupplierScrape({ reason = 'manual' } = {}) {
       try {
         const t0 = Date.now();
         await execFileAsync(process.execPath, [scriptPath], {
-          cwd: projectRoot,
+          cwd: runCwd,
           timeout: 4 * 60 * 1000,
           maxBuffer: 10 * 1024 * 1024
         });
