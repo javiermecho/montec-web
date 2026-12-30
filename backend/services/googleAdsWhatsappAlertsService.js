@@ -551,10 +551,19 @@ async function askNemotronOwnerAssistant(userText, ctx, phoneKey) {
     (isOpenRouter ? 'https://openrouter.ai/api/v1' : 'https://integrate.api.nvidia.com/v1')
   ).replace(/\/+$/, '');
 
-  const model = (
-    process.env.NEMOTRON_MODEL ||
-    (isOpenRouter ? 'nvidia/llama-3.1-nemotron-70b-instruct' : 'nvidia/nemotron-3-super-120b-a12b')
-  ).trim();
+  const customModel = (process.env.NEMOTRON_MODEL || '').trim();
+  const candidateModels = isOpenRouter
+    ? Array.from(
+        new Set(
+          [
+            customModel,
+            'nvidia/nemotron-3.5-lightning:free',
+            'nvidia/nemotron-3.5-super-vl:free',
+            'openrouter/free'
+          ].filter(Boolean)
+        )
+      )
+    : [customModel || 'nvidia/nemotron-3-super-120b-a12b'];
 
   const arNow = getArNow();
   const history = getChatHistory(phoneKey);
@@ -575,45 +584,48 @@ ${JSON.stringify(ctx)}`;
     { role: 'user', content: userText }
   ];
 
-  try {
-    const res = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        ...(isOpenRouter ? { 'HTTP-Referer': 'https://taller.montec.ar', 'X-Title': 'Montec Taller' } : {})
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature: 0.4,
-        max_tokens: 700,
-        stream: false
-      }),
-      signal: AbortSignal.timeout(25000)
-    });
+  for (const model of candidateModels) {
+    try {
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          ...(isOpenRouter ? { 'HTTP-Referer': 'https://taller.montec.ar', 'X-Title': 'Montec Taller' } : {})
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: 0.4,
+          max_tokens: 700,
+          stream: false
+        }),
+        signal: AbortSignal.timeout(25000)
+      });
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      console.warn(`⚠️ [WA Assistant] Nemotron HTTP ${res.status}:`, errText.slice(0, 180));
-      return null;
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.warn(`⚠️ [WA Assistant] OpenRouter/Nemotron (${model}) HTTP ${res.status}:`, errText.slice(0, 180));
+        continue;
+      }
+
+      const data = await res.json();
+      let replyText = data?.choices?.[0]?.message?.content?.trim() || '';
+      // Limpiar posibles bloques <think>...</think> de modelos de razonamiento
+      replyText = replyText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      if (!replyText) continue;
+
+      history.push({ role: 'user', parts: [{ text: userText }] });
+      history.push({ role: 'model', parts: [{ text: replyText }] });
+      if (history.length > 16) history.splice(0, history.length - 16);
+
+      return replyText;
+    } catch (err) {
+      console.warn(`⚠️ [WA Assistant] Error llamando a ${model}:`, err.message);
     }
-
-    const data = await res.json();
-    let replyText = data?.choices?.[0]?.message?.content?.trim() || '';
-    // Limpiar posibles bloques <think>...</think> de modelos de razonamiento
-    replyText = replyText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-    if (!replyText) return null;
-
-    history.push({ role: 'user', parts: [{ text: userText }] });
-    history.push({ role: 'model', parts: [{ text: replyText }] });
-    if (history.length > 16) history.splice(0, history.length - 16);
-
-    return replyText;
-  } catch (err) {
-    console.warn('⚠️ [WA Assistant] Error llamando a Nemotron:', err.message);
-    return null;
   }
+
+  return null;
 }
 
 async function askGeminiOwnerAssistant(userText, ctx, phoneKey) {
