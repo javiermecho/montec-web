@@ -5,7 +5,11 @@
  */
 
 import { getAccountAlertsSnapshot } from './googleAdsService.js';
-import { searchSupplierParts } from './supplierCatalogService.js';
+import {
+  searchSupplierParts,
+  runDailySupplierScrape,
+  getLastPartsScanInfo
+} from './supplierCatalogService.js';
 import {
   sendWhatsAppMessage,
   getWhatsAppStatus,
@@ -891,6 +895,29 @@ async function handleIncomingOwnerCommand({ fromPhone, text }) {
   } else if (/^(terminos|busquedas|keywords|palabras)$/.test(normalized)) {
     const snap = await getAccountAlertsSnapshot();
     reply = buildSearchTermsMessage(snap);
+  } else if (/^(escanear repuestos|actualizar repuestos|scan repuestos)$/.test(normalized)) {
+    await sendWhatsAppMessage(
+      authorizedTarget,
+      '🔄 *Iniciando escaneo en vivo de los 4 proveedores* (CellStore, Grupo Armar, SmartSupply y SoulFix)...\nTe aviso apenas termine (suele tardar 1–2 minutos).',
+      'Asistente IA Montec'
+    );
+    const res = await runDailySupplierScrape({ reason: `whatsapp-${senderName}` });
+    if (!res.success) {
+      reply = `⚠️ No se pudo ejecutar el escaneo: ${res.error || 'Error desconocido'}`;
+    } else {
+      const provLines = Object.entries(res.providers || {}).map(
+        ([name, info]) =>
+          `• ${info.ok ? '✅' : '⚠️'} *${name}:* ${info.count ?? 0} repuestos${
+            info.ok ? ` (${info.seconds}s)` : ' (revisar sesión/web)'
+          }`
+      );
+      reply = [
+        `✅ *Escaneo completado en ${res.durationSeconds}s*`,
+        `📦 Total actualizado: *${res.totalParts} repuestos*`,
+        '',
+        ...provLines
+      ].join('\n');
+    }
   } else if (/^(ayuda|menu|comandos)$/.test(normalized)) {
     reply = [
       '🤖 *Asistente IA + Agenda Montec (Javier & Ayelén)*',
@@ -960,6 +987,12 @@ async function tickAlerts() {
           .slice(0, 8)
           .map((t) => `• ${categoryIcon(t.category)} *#${t.id}* ${t.title} _(${t.created_by})_`);
         msg += `\n\n📋 *Agenda pendiente (${pendingTasks.length}):*\n${taskLines.join('\n')}`;
+      }
+      const scanInfo = getLastPartsScanInfo();
+      if (scanInfo.totalLoadedInMemory > 0) {
+        msg += `\n\n📦 *Catálogo repuestos:* ${scanInfo.totalLoadedInMemory} piezas cargadas${
+          scanInfo.lastRunDate ? ` (últ. escaneo: ${scanInfo.lastRunDate})` : ''
+        }`;
       }
       await sendWhatsAppMessage(OWNER_PHONE, msg, 'Javier (Resumen Diario Ads)');
       console.log(`📲 [Ads WA Alerts] Resumen diario enviado a ${OWNER_PHONE}`);

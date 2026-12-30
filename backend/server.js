@@ -65,6 +65,11 @@ import {
   initGoogleAdsWhatsappAlerts,
   sendManualGoogleAdsWhatsAppReport
 } from './services/googleAdsWhatsappAlertsService.js';
+import {
+  initSupplierCatalogScheduler,
+  runDailySupplierScrape,
+  getLastPartsScanInfo
+} from './services/supplierCatalogService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3898,6 +3903,19 @@ app.post('/api/google-ads/send-whatsapp-report', requireAuth, async (req, res) =
   }
 });
 
+app.get('/api/parts/scan-status', requireAuth, (req, res) => {
+  res.json({ success: true, ...getLastPartsScanInfo() });
+});
+
+app.post('/api/parts/rescan', requireAuth, async (req, res) => {
+  try {
+    const result = await runDailySupplierScrape({ reason: 'api-manual' });
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // Inicio del servidor en 0.0.0.0 para compatibilidad total con contenedores (Railway, Docker)
 app.listen(PORT, '0.0.0.0', async () => {
   console.log(`
@@ -3917,6 +3935,7 @@ app.listen(PORT, '0.0.0.0', async () => {
     await loadCredentialsFromDb();
     await initWhatsAppService({ query });
     await initInstagramService({ query, isDbConnected });
+    await initSupplierCatalogScheduler({ query, isDbConnected });
     await initGoogleAdsWhatsappAlerts({ query, isDbConnected });
   } catch (e) {
     console.warn('⚠️ No se pudo auto-inicializar esquema al arranque:', e.message);

@@ -6,23 +6,38 @@
 
 import fs from 'fs';
 import path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 
+const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DEFAULT_DOLAR_RATE = Number(process.env.DOLAR_FALLBACK_RATE || 1450);
 const ANDROID_PARTS_LABOR_ARS = 35000;
 const ROUND_STEP = 500;
+const SCRAPER_DAILY_TIME = (process.env.SCRAPER_DAILY_TIME || '05:30').trim();
+const LIVE_CATALOG_DB_KEY = 'supplier_catalogs_meta';
 
 const CATALOG_FILES = [
-  { file: 'cellstoreParts.json', provider: 'CellStore' },
-  { file: 'grupoarmarParts.json', provider: 'Grupo Armar' },
-  { file: 'smartsupplyParts.json', provider: 'SmartSupply' },
-  { file: 'soulfixParts.json', provider: 'SoulFix' }
+  { file: 'cellstoreParts.json', script: 'scrape_cellstore.cjs', provider: 'CellStore' },
+  { file: 'grupoarmarParts.json', script: 'scrape_grupoarmar.cjs', provider: 'Grupo Armar' },
+  { file: 'smartsupplyParts.json', script: 'scrape_smartsupply.cjs', provider: 'SmartSupply' },
+  { file: 'soulfixParts.json', script: 'scrape_soulfix.cjs', provider: 'SoulFix' }
 ];
 
 let cachedParts = null;
+let scraperBusy = false;
+let scraperTimer = null;
+let dbQueryRef = null;
+let dbIsConnectedRef = () => false;
+let lastScanInfo = {
+  lastRunDate: '',
+  lastRunAt: null,
+  totalParts: 0,
+  providers: {}
+};
 
 function normalizeText(str = '') {
   return String(str)
@@ -233,4 +248,154 @@ export function searchSupplierParts(userQuery, { customRules = null, limit = 16 
       estimatedProfitArs: suggestedPriceArs > 0 && p.costArs > 0 ? suggestedPriceArs - p.costArs : 0
     };
   });
+}
+
+function getArNowSimple() {
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).formatToParts(now);
+  const m = {};
+  for (const p of parts) m[p.type] = p.value;
+  const hour = m.hour === '24' ? '00' : m.hour;
+  return {
+    dateStr: `${m.year}-${m.month}-${m.day}`,
+    timeStr: `${hour}:${m.minute}`
+  };
+}
+
+export function reloadSupplierCatalogs() {
+  cachedParts = null;
+  return loadSupplierCatalogs();
+}
+
+export function getLastPartsScanInfo() {
+  const all = loadSupplierCatalogs();
+  return {
+    ...lastScanInfo,
+    totalLoadedInMemory: all.length,
+    isScanning: scraperBusy,
+    scheduledTimeAR: SCRAPER_DAILY_TIME
+  };
+}
+
+export async function runDailySupplierScrape({ reason = 'manual' } = {}) {
+  if (scraperBusy) {
+    return { success: false, busy: true, error: 'Ya hay un escaneo de repuestos en curso.' };
+  }
+  scraperBusy = true;
+
+  const projectRoot = path.resolve(__dirname, '../..');
+  const scriptsDir = path.join(projectRoot, 'scripts');
+  const startedAt = Date.now();
+  const providerResults = {};
+
+  console.log(`🔄 [SupplierScraper] Iniciando escaneo automático (${reason}) de 4 proveedores...`);
+
+  try {
+    for (const { script, provider } of CATALOG_FILES) {
+      const scriptPath = path.join(scriptsDir, script);
+      if (!fs.existsSync(scriptPath)) {
+        providerResults[provider] = { ok: false, error: 'Script no encontrado' };
+        continue;
+      }
+      try {
+        const t0 = Date.now();
+        await execFileAsync(process.execPath, [scriptPath], {
+          cwd: projectRoot,
+          timeout: 4 * 60 * 1000,
+          maxBuffer: 10 * 1024 * 1024
+        });
+        providerResults[provider] = {
+          ok: true,
+          seconds: Number(((Date.now() - t0) / 1000).toFixed(1))
+        };
+      } catch (err) {
+        console.warn(`⚠️ [SupplierScraper] ${provider} falló:`, err.message?.slice(0, 180));
+        providerResults[provider] = {
+          ok: false,
+          error: (err.stderr || err.message || 'Error ejecutando script').toString().slice(0, 140)
+        };
+      }
+    }
+
+    const refreshed = reloadSupplierCatalogs();
+    const countsByProvider = {};
+    for (const p of refreshed) {
+      countsByProvider[p.provider] = (countsByProvider[p.provider] || 0) + 1;
+    }
+    for (const { provider } of CATALOG_FILES) {
+      if (!providerResults[provider]) providerResults[provider] = { ok: false };
+      providerResults[provider].count = countsByProvider[provider] || 0;
+    }
+
+    const ar = getArNowSimple();
+    lastScanInfo = {
+      lastRunDate: ar.dateStr,
+      lastRunAt: new Date().toISOString(),
+      durationSeconds: Number(((Date.now() - startedAt) / 1000).toFixed(1)),
+      totalParts: refreshed.length,
+      providers: providerResults
+    };
+
+    if (dbQueryRef && dbIsConnectedRef()) {
+      try {
+        await dbQueryRef(
+          `INSERT INTO app_settings (key, value, updated_at)
+           VALUES ($1, $2::jsonb, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          [LIVE_CATALOG_DB_KEY, JSON.stringify(lastScanInfo)]
+        );
+      } catch {}
+    }
+
+    console.log(
+      `✅ [SupplierScraper] Finalizado en ${lastScanInfo.durationSeconds}s · Total: ${refreshed.length} repuestos.`
+    );
+    return { success: true, ...lastScanInfo };
+  } finally {
+    scraperBusy = false;
+  }
+}
+
+export async function initSupplierCatalogScheduler({ query, isDbConnected } = {}) {
+  dbQueryRef = query || null;
+  dbIsConnectedRef = isDbConnected || (() => false);
+
+  if (dbQueryRef && dbIsConnectedRef()) {
+    try {
+      const res = await dbQueryRef('SELECT value FROM app_settings WHERE key = $1', [
+        LIVE_CATALOG_DB_KEY
+      ]);
+      if (res.rows.length > 0 && res.rows[0].value) {
+        const parsed =
+          typeof res.rows[0].value === 'string'
+            ? JSON.parse(res.rows[0].value)
+            : res.rows[0].value;
+        lastScanInfo = { ...lastScanInfo, ...parsed };
+      }
+    } catch {}
+  }
+
+  loadSupplierCatalogs();
+
+  if (!scraperTimer) {
+    scraperTimer = setInterval(async () => {
+      const ar = getArNowSimple();
+      if (ar.timeStr === SCRAPER_DAILY_TIME && lastScanInfo.lastRunDate !== ar.dateStr && !scraperBusy) {
+        lastScanInfo.lastRunDate = ar.dateStr;
+        await runDailySupplierScrape({ reason: 'cron-diario' }).catch((e) =>
+          console.error('❌ [SupplierScraper] Error en cron diario:', e.message)
+        );
+      }
+    }, 60 * 1000);
+  }
+
+  console.log(`⏰ [SupplierScraper] Escaneo diario programado a las ${SCRAPER_DAILY_TIME} hs (AR).`);
 }
