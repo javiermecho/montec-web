@@ -12,18 +12,15 @@ import {
 } from './whatsappService.js';
 
 const OWNER_PHONE = (process.env.ADS_ALERT_WHATSAPP || '5492236336881').replace(/\D/g, '');
-const AUTHORIZED_PHONES = Array.from(
-  new Set(
-    [
-      OWNER_PHONE,
-      '5492233068281',
-      ...(process.env.ADS_ALLOWED_WHATSAPPS || '')
-        .split(',')
-        .map((p) => p.replace(/\D/g, ''))
-        .filter(Boolean)
-    ].filter((p) => p.length >= 10)
-  )
-);
+const AUTHORIZED_USERS = [
+  { phone: OWNER_PHONE, name: 'Javier' },
+  { phone: '5492233068281', name: 'Ayelén' },
+  ...(process.env.ADS_ALLOWED_WHATSAPPS || '')
+    .split(',')
+    .map((p) => p.replace(/\D/g, ''))
+    .filter((p) => p.length >= 10)
+    .map((phone) => ({ phone, name: 'Equipo Montec' }))
+];
 const DAILY_REPORT_TIME = (process.env.ADS_DAILY_REPORT_TIME || '08:00').trim();
 const LOW_BALANCE_ARS = Number(process.env.ADS_LOW_BALANCE_ARS || 10000);
 const CRITICAL_BALANCE_ARS = Number(process.env.ADS_CRITICAL_BALANCE_ARS || 5000);
@@ -34,6 +31,156 @@ const chatHistoryByPhone = new Map();
 function getChatHistory(phoneKey) {
   if (!chatHistoryByPhone.has(phoneKey)) chatHistoryByPhone.set(phoneKey, []);
   return chatHistoryByPhone.get(phoneKey);
+}
+
+// Fallback en memoria para tareas si no hay DB
+let localTasks = [];
+let localTaskSeq = 1;
+
+async function ensureTasksTable() {
+  if (!dbQuery || !dbIsConnected()) return;
+  await dbQuery(`
+    CREATE TABLE IF NOT EXISTS montec_tasks (
+      id SERIAL PRIMARY KEY,
+      category VARCHAR(30) NOT NULL DEFAULT 'tarea',
+      title TEXT NOT NULL,
+      status VARCHAR(20) NOT NULL DEFAULT 'pending',
+      created_by VARCHAR(60) DEFAULT 'Javier',
+      completed_by VARCHAR(60) DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      completed_at TIMESTAMPTZ
+    );
+  `);
+}
+
+async function addTask({ category = 'tarea', title, createdBy }) {
+  const cleanTitle = String(title || '').trim();
+  if (!cleanTitle) throw new Error('Escribí qué tarea querés anotar.');
+
+  if (dbQuery && dbIsConnected()) {
+    await ensureTasksTable();
+    const res = await dbQuery(
+      `INSERT INTO montec_tasks (category, title, status, created_by)
+       VALUES ($1, $2, 'pending', $3)
+       RETURNING *`,
+      [category, cleanTitle, createdBy || 'Equipo']
+    );
+    return res.rows[0];
+  }
+
+  const item = {
+    id: localTaskSeq++,
+    category,
+    title: cleanTitle,
+    status: 'pending',
+    created_by: createdBy || 'Equipo',
+    completed_by: '',
+    created_at: new Date().toISOString(),
+    completed_at: null
+  };
+  localTasks.push(item);
+  return item;
+}
+
+async function listTasks(status = 'pending', limit = 30) {
+  if (dbQuery && dbIsConnected()) {
+    await ensureTasksTable();
+    const orderCol = status === 'done' ? 'completed_at DESC NULLS LAST, id DESC' : 'id ASC';
+    const res = await dbQuery(
+      `SELECT * FROM montec_tasks WHERE status = $1 ORDER BY ${orderCol} LIMIT $2`,
+      [status, limit]
+    );
+    return res.rows || [];
+  }
+  return localTasks.filter((t) => t.status === status).slice(0, limit);
+}
+
+async function completeTask(id, completedBy) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) return null;
+
+  if (dbQuery && dbIsConnected()) {
+    await ensureTasksTable();
+    const res = await dbQuery(
+      `UPDATE montec_tasks
+       SET status = 'done', completed_by = $2, completed_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [numId, completedBy || 'Equipo']
+    );
+    return res.rows[0] || null;
+  }
+
+  const found = localTasks.find((t) => t.id === numId);
+  if (!found) return null;
+  found.status = 'done';
+  found.completed_by = completedBy || 'Equipo';
+  found.completed_at = new Date().toISOString();
+  return found;
+}
+
+async function deleteTask(id) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) return null;
+
+  if (dbQuery && dbIsConnected()) {
+    await ensureTasksTable();
+    const res = await dbQuery('DELETE FROM montec_tasks WHERE id = $1 RETURNING *', [numId]);
+    return res.rows[0] || null;
+  }
+
+  const idx = localTasks.findIndex((t) => t.id === numId);
+  if (idx < 0) return null;
+  return localTasks.splice(idx, 1)[0];
+}
+
+function categoryIcon(cat) {
+  if (cat === 'compra') return '🛒';
+  if (cat === 'solucionar') return '🛠️';
+  return '📌';
+}
+
+function formatPendingTasksMessage(tasks) {
+  if (!tasks || tasks.length === 0) {
+    return '✅ *Agenda al día:* no hay tareas ni compras pendientes.\n\n_Para agregar: *comprar ...*, *solucionar ...* o *tarea ...*_';
+  }
+  const compras = tasks.filter((t) => t.category === 'compra');
+  const solucionar = tasks.filter((t) => t.category === 'solucionar');
+  const otras = tasks.filter((t) => t.category !== 'compra' && t.category !== 'solucionar');
+
+  const lines = [`📋 *Agenda Pendiente — Montec (${tasks.length})*`];
+  if (compras.length > 0) {
+    lines.push('', '🛒 *Para comprar:*');
+    for (const t of compras) lines.push(`• *#${t.id}* ${t.title} _(${t.created_by})_`);
+  }
+  if (solucionar.length > 0) {
+    lines.push('', '🛠️ *Para solucionar:*');
+    for (const t of solucionar) lines.push(`• *#${t.id}* ${t.title} _(${t.created_by})_`);
+  }
+  if (otras.length > 0) {
+    lines.push('', '📌 *Tareas generales:*');
+    for (const t of otras) lines.push(`• *#${t.id}* ${t.title} _(${t.created_by})_`);
+  }
+  lines.push('', '_Para marcar hecha: *hecha 1* | Ver hechas: *hechas* | Borrar: *borrar tarea 1*_');
+  return lines.join('\n');
+}
+
+function formatDoneTasksMessage(tasks) {
+  if (!tasks || tasks.length === 0) {
+    return '📭 Todavía no hay tareas marcadas como hechas.';
+  }
+  const lines = [`✅ *Últimas tareas completadas (${tasks.length}):*`];
+  for (const t of tasks.slice(0, 15)) {
+    const fecha = t.completed_at
+      ? new Date(t.completed_at).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
+      : '';
+    lines.push(
+      `• ${categoryIcon(t.category)} *#${t.id}* ${t.title} — _por ${t.completed_by || t.created_by}${
+        fecha ? ` (${fecha})` : ''
+      }_`
+    );
+  }
+  return lines.join('\n');
 }
 
 let dbQuery = null;
@@ -231,13 +378,13 @@ function buildSearchTermsMessage(snap) {
   return lines.join('\n');
 }
 
-function resolveAuthorizedPhone(rawIncomingPhone) {
+function resolveAuthorizedUser(rawIncomingPhone) {
   const cleanIn = String(rawIncomingPhone || '').replace(/\D/g, '');
   if (!cleanIn) return null;
-  for (const authPhone of AUTHORIZED_PHONES) {
-    const tail = authPhone.slice(-10);
+  for (const user of AUTHORIZED_USERS) {
+    const tail = user.phone.slice(-10);
     if (tail.length >= 10 && cleanIn.endsWith(tail)) {
-      return authPhone;
+      return user;
     }
   }
   return null;
@@ -268,8 +415,26 @@ async function fetchLiveShopContext(userText) {
     sales7d: { count: 0, total: 0 },
     matchedParts: [],
     matchedInventory: [],
+    pendingTasks: [],
+    recentDoneTasks: [],
     ads: null
   };
+
+  try {
+    const [pTasks, dTasks] = await Promise.all([listTasks('pending', 20), listTasks('done', 10)]);
+    ctx.pendingTasks = pTasks.map((t) => ({
+      id: t.id,
+      category: t.category,
+      title: t.title,
+      createdBy: t.created_by
+    }));
+    ctx.recentDoneTasks = dTasks.map((t) => ({
+      id: t.id,
+      category: t.category,
+      title: t.title,
+      completedBy: t.completed_by
+    }));
+  } catch {}
 
   const norm = userText
     .toLowerCase()
@@ -561,8 +726,10 @@ function buildFallbackShopReply(userText, ctx) {
 }
 
 async function handleIncomingOwnerCommand({ fromPhone, text }) {
-  const authorizedTarget = resolveAuthorizedPhone(fromPhone);
-  if (!authorizedTarget) return;
+  const authUser = resolveAuthorizedUser(fromPhone);
+  if (!authUser) return;
+  const authorizedTarget = authUser.phone;
+  const senderName = authUser.name;
 
   const normalized = text
     .toLowerCase()
@@ -574,8 +741,38 @@ async function handleIncomingOwnerCommand({ fromPhone, text }) {
 
   const recargaMatch = normalized.match(/^recarga\s+([0-9.,]+)$/);
   const fijarMatch = normalized.match(/^(?:fijar saldo|saldo)\s+([0-9.,]+)$/);
+  const addCompraMatch = text.match(/^(?:comprar|compra)\s+(.+)$/i);
+  const addSolucionarMatch = text.match(/^(?:solucionar|arreglar|resolver)\s+(.+)$/i);
+  const addTareaMatch = text.match(/^(?:tarea|anotar|agendar|agregar tarea)\s+(.+)$/i);
+  const doneTaskMatch = normalized.match(/^(?:hecha|hecho|listo|lista|completar|completada)\s+#?(\d+)$/);
+  const delTaskMatch = normalized.match(/^(?:borrar|eliminar)\s+(?:tarea\s+)?#?(\d+)$/);
 
-  if (recargaMatch) {
+  if (addCompraMatch) {
+    const t = await addTask({ category: 'compra', title: addCompraMatch[1], createdBy: senderName });
+    reply = `🛒 *Compra anotada (#${t.id})*\n• ${t.title}\n_Anotado por ${senderName}. Para marcar hecha: *hecha ${t.id}*_`;
+  } else if (addSolucionarMatch) {
+    const t = await addTask({ category: 'solucionar', title: addSolucionarMatch[1], createdBy: senderName });
+    reply = `🛠️ *Pendiente a solucionar (#${t.id})*\n• ${t.title}\n_Anotado por ${senderName}. Para marcar hecha: *hecha ${t.id}*_`;
+  } else if (addTareaMatch) {
+    const t = await addTask({ category: 'tarea', title: addTareaMatch[1], createdBy: senderName });
+    reply = `📌 *Tarea agendada (#${t.id})*\n• ${t.title}\n_Anotado por ${senderName}. Para marcar hecha: *hecha ${t.id}*_`;
+  } else if (doneTaskMatch) {
+    const updated = await completeTask(doneTaskMatch[1], senderName);
+    reply = updated
+      ? `✅ *¡Tarea #${updated.id} completada por ${senderName}!*\n• ${updated.title}`
+      : `⚠️ No encontré ninguna tarea con el número *#${doneTaskMatch[1]}*. Escribí *tareas* para ver los números.`;
+  } else if (delTaskMatch) {
+    const removed = await deleteTask(delTaskMatch[1]);
+    reply = removed
+      ? `🗑️ *Tarea #${removed.id} eliminada:* ${removed.title}`
+      : `⚠️ No encontré ninguna tarea con el número *#${delTaskMatch[1]}*.`;
+  } else if (/^(tareas|agenda|lista|compras|pendientes|que hay que hacer)$/.test(normalized)) {
+    const pending = await listTasks('pending', 30);
+    reply = formatPendingTasksMessage(pending);
+  } else if (/^(hechas|completadas|tareas hechas|terminadas)$/.test(normalized)) {
+    const done = await listTasks('done', 20);
+    reply = formatDoneTasksMessage(done);
+  } else if (recargaMatch) {
     const added = Number(recargaMatch[1].replace(/\./g, '').replace(',', '.'));
     if (!isNaN(added) && added > 0) {
       const snap = await getAccountAlertsSnapshot();
@@ -612,13 +809,20 @@ async function handleIncomingOwnerCommand({ fromPhone, text }) {
     reply = buildSearchTermsMessage(snap);
   } else if (/^(ayuda|menu|comandos)$/.test(normalized)) {
     reply = [
-      '🤖 *Asistente IA Montec (solo tu número)*',
-      'Podés hablarme normal sobre el local o usar atajos:',
-      '• *"¿Qué reparaciones pendientes tengo?"*',
-      '• *"¿Cuánto vendimos hoy?"*',
-      '• *"¿Cuánto sale el módulo de A54?"*',
-      '• *resumen* / *saldo* / *terminos* (Google Ads)',
-      '• *recarga 25000* / *fijar saldo 20657*',
+      '🤖 *Asistente IA + Agenda Montec (Javier & Ayelén)*',
+      '',
+      '📋 *Agenda compartida:*',
+      '• *comprar ...* — anota algo para comprar',
+      '• *solucionar ...* — anota algo a resolver',
+      '• *tarea ...* — anota una tarea general',
+      '• *tareas* / *agenda* — ver todo lo pendiente',
+      '• *hecha 3* — marcar la #3 como hecha',
+      '• *hechas* — ver tareas ya completadas',
+      '• *borrar tarea 3* — eliminar la #3',
+      '',
+      '📊 *Local & Google Ads:*',
+      '• Preguntá normal por reparaciones, ventas o precios',
+      '• *resumen* / *saldo* / *terminos* / *recarga 25000*',
       '',
       `⏰ Resumen automático todos los días a las ${DAILY_REPORT_TIME} hs.`
     ].join('\n');
@@ -662,8 +866,17 @@ async function tickAlerts() {
     if (arNow.timeStr === DAILY_REPORT_TIME && stateCache.lastDailyReportDate !== arNow.dateStr) {
       stateCache.lastDailyReportDate = arNow.dateStr;
       await saveState();
-      const snap = await getAccountAlertsSnapshot();
-      const msg = buildDailyReportMessage(snap, arNow);
+      const [snap, pendingTasks] = await Promise.all([
+        getAccountAlertsSnapshot(),
+        listTasks('pending', 15).catch(() => [])
+      ]);
+      let msg = buildDailyReportMessage(snap, arNow);
+      if (pendingTasks.length > 0) {
+        const taskLines = pendingTasks
+          .slice(0, 8)
+          .map((t) => `• ${categoryIcon(t.category)} *#${t.id}* ${t.title} _(${t.created_by})_`);
+        msg += `\n\n📋 *Agenda pendiente (${pendingTasks.length}):*\n${taskLines.join('\n')}`;
+      }
       await sendWhatsAppMessage(OWNER_PHONE, msg, 'Javier (Resumen Diario Ads)');
       console.log(`📲 [Ads WA Alerts] Resumen diario enviado a ${OWNER_PHONE}`);
       return;
@@ -748,6 +961,9 @@ export async function initGoogleAdsWhatsappAlerts({ query, isDbConnected } = {})
   dbQuery = query || null;
   dbIsConnected = isDbConnected || (() => false);
   await loadState();
+  await ensureTasksTable().catch((err) =>
+    console.warn('⚠️ [Ads WA Alerts] Error creando tabla montec_tasks:', err.message)
+  );
 
   registerIncomingMessageHandler(handleIncomingOwnerCommand);
 
