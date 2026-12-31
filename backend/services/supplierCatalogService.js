@@ -28,6 +28,7 @@ const CATALOG_FILES = [
 ];
 
 let cachedParts = null;
+let catalogTokenFreq = new Map();
 let scraperBusy = false;
 let scraperTimer = null;
 let dbQueryRef = null;
@@ -99,6 +100,13 @@ function loadSupplierCatalogs() {
   }
 
   cachedParts = all;
+  catalogTokenFreq = new Map();
+  for (const part of all) {
+    const uniq = new Set(part.searchHaystack.split(' '));
+    for (const tok of uniq) {
+      if (tok) catalogTokenFreq.set(tok, (catalogTokenFreq.get(tok) || 0) + 1);
+    }
+  }
   console.log(`📦 [SupplierCatalog] Catálogo cargado: ${all.length} repuestos de 4 proveedores.`);
   return cachedParts;
 }
@@ -147,8 +155,9 @@ const PART_SYNONYMS = {
   modulo: ['modulo', 'pantalla', 'display'],
   display: ['modulo', 'pantalla', 'display'],
   bateria: ['bateria'],
-  pin: ['pin', 'placa', 'carga', 'subplaca'],
-  carga: ['carga', 'subplaca', 'pin'],
+  pin: ['pin de carga', 'placa de carga', 'subplaca'],
+  carga: ['placa de carga', 'subplaca', 'pin de carga', 'flex de carga'],
+  subplaca: ['subplaca', 'placa de carga'],
   tapa: ['tapa', 'trasera', 'cover'],
   camara: ['camara', 'lente'],
   parlante: ['parlante', 'altavoz', 'buzzer'],
@@ -156,12 +165,15 @@ const PART_SYNONYMS = {
 };
 
 const STOP_WORDS = new Set([
-  'hola', 'che', 'que', 'cual', 'cuales', 'como', 'cuanto', 'sale', 'cuesta', 'precio',
-  'presupuesto', 'cotizar', 'cotiza', 'cotizame', 'quien', 'tiene', 'tienen', 'hay',
-  'stock', 'para', 'del', 'las', 'los', 'una', 'uno', 'con', 'por', 'favor', 'podes',
-  'buscar', 'busca', 'buscame', 'repuesto', 'repuestos', 'proveedor', 'proveedores',
-  'cambiar', 'cambio', 'celular', 'celu', 'equipo', 'cliente', 'pasar', 'paso', 'pasamos',
-  'de', 'el', 'la', 'un', 'en', 'y', 'o', 'me', 'mi', 'al', 'lo', 'a'
+  'hola', 'buen', 'buenos', 'buenas', 'dia', 'dias', 'tarde', 'tardes', 'noche', 'noches',
+  'che', 'que', 'cual', 'cuales', 'como', 'cuanto', 'sale', 'cuesta', 'precio', 'valor',
+  'presupuesto', 'cotizar', 'cotiza', 'cotizame', 'quien', 'tiene', 'tienen', 'tenes', 'hay',
+  'queria', 'quiero', 'saber', 'necesito', 'stock', 'para', 'del', 'las', 'los', 'una',
+  'uno', 'con', 'por', 'favor', 'podes', 'podrias', 'buscar', 'busca', 'buscame', 'fijate',
+  'repuesto', 'repuestos', 'proveedor', 'proveedores', 'cambiar', 'cambio', 'celular', 'celu',
+  'equipo', 'cliente', 'trajo', 'pasar', 'paso', 'pasamos', 'algo', 'estas', 'buscando', 'mal',
+  'de', 'el', 'la', 'un', 'en', 'y', 'o', 'me', 'mi', 'al', 'lo', 'a', 'si', 'no', 'es', 'se',
+  'placa'
 ]);
 
 const SINGLE_CHAR_MODEL_TOKENS = new Set(['x', 's', 'e', 'g', 'm', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
@@ -170,32 +182,37 @@ export function searchSupplierParts(userQuery, { customRules = null, limit = 16 
   const catalog = loadSupplierCatalogs();
   if (catalog.length === 0) return [];
 
-  const norm = normalizeText(userQuery);
+  // Limpiar URLs si el usuario pegó un link en el mensaje
+  const withoutUrls = String(userQuery || '').replace(/https?:\/\/\S+/gi, ' ');
+  const norm = normalizeText(withoutUrls);
   const rawTokens = norm
     .split(' ')
     .filter((w) => (w.length >= 2 || SINGLE_CHAR_MODEL_TOKENS.has(w)) && !STOP_WORDS.has(w));
   if (rawTokens.length === 0) return [];
 
-  // Separar tokens de tipo de pieza vs tokens de modelo/marca
+  // Separar tokens de tipo de pieza vs tokens de modelo/marca QUE EXISTEN en el catálogo
   const typeGroups = [];
   const modelTokens = [];
   for (const tok of rawTokens) {
     if (PART_SYNONYMS[tok]) {
       typeGroups.push(PART_SYNONYMS[tok]);
-    } else {
+    } else if (catalogTokenFreq.has(tok)) {
       modelTokens.push(tok);
     }
   }
 
-  // Requerir al menos un token de modelo (para no devolver 5000 "modulos" genéricos)
+  // Requerir al menos un token de modelo real del catálogo
   if (modelTokens.length === 0) return [];
+
+  const askedForModule = typeGroups.some((g) => g.includes('modulo')) && !/conector|fpc|flex/.test(norm);
+  const askedForCharging =
+    typeGroups.some((g) => g.includes('placa de carga')) && !/conector|fpc/.test(norm);
 
   const scored = [];
   for (const part of catalog) {
     const h = part.searchHaystack;
 
     // Todos los tokens del modelo deben aparecer en el nombre/marca
-    // Para tokens de 1 carácter (ej. "x", "7", "8"), exigir palabra completa (\bx\b)
     let allModelMatch = true;
     for (const mt of modelTokens) {
       if (mt.length === 1) {
@@ -210,7 +227,7 @@ export function searchSupplierParts(userQuery, { customRules = null, limit = 16 
     }
     if (!allModelMatch) continue;
 
-    // Si especificó tipo de pieza (ej. "pantalla", "bateria"), al menos uno de sus sinónimos debe coincidir
+    // Si especificó tipo de pieza (ej. "pantalla", "bateria", "carga"), al menos uno de sus sinónimos debe coincidir
     let typeMatchScore = 0;
     if (typeGroups.length > 0) {
       let matchedAllGroups = true;
@@ -221,19 +238,21 @@ export function searchSupplierParts(userQuery, { customRules = null, limit = 16 
         }
       }
       if (!matchedAllGroups) continue;
-      typeMatchScore = 10;
+      typeMatchScore = 15;
     }
 
-    // Si pidió pantalla/módulo (sin pedir conector/fpc/flex), descartar conectores FPC y flex de placa
-    const askedForModule = typeGroups.some((g) => g.includes('modulo')) && !/conector|fpc|flex/.test(norm);
+    // Descartar conectores FPC/flex/vidrios si pidió módulo/pantalla o placa/pin de carga
     if (askedForModule && /\b(conector|fpc|flex|glass|vidrio|templado|hidrogel)\b/i.test(part.name)) {
+      continue;
+    }
+    if (askedForCharging && /\b(conector de pantalla|fpc)\b/i.test(part.name)) {
       continue;
     }
 
     // Score: priorizar en stock, coincidencia exacta de palabra, y menor costo
     const stockScore = part.inStock ? 50 : 0;
     const exactWordBonus = modelTokens.reduce(
-      (acc, mt) => acc + (new RegExp(`\\b${mt}\\b`).test(h) ? 8 : 0),
+      (acc, mt) => acc + (new RegExp(`\\b${mt}\\b`).test(h) ? 10 : 0),
       0
     );
     const incellPenalty = /INCELL|TFT/i.test(part.name) ? -6 : 0;
