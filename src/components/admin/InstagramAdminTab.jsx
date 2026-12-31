@@ -861,6 +861,7 @@ export default function InstagramAdminTab() {
   const [bulkOpts, setBulkOpts] = useState({
     showText: false,
     customText: '',
+    customCaption: '',
     showLogo: true,
     showAddress: true,
     showWhatsapp: true,
@@ -1022,6 +1023,7 @@ export default function InstagramAdminTab() {
           previewSrc: img.src,
           showText: bulkOpts.showText,
           customText: bulkOpts.customText || titulo,
+          caption: bulkOpts.customCaption?.trim() || construirCaptionTaller(titulo),
           showLogo: bulkOpts.showLogo,
           showAddress: bulkOpts.showAddress,
           showWhatsapp: bulkOpts.showWhatsapp,
@@ -1173,7 +1175,7 @@ export default function InstagramAdminTab() {
     for (const draft of bulkDrafts) {
       try {
         const titulo = (draft.customText || inferirTituloDeArchivo(draft.fileName)).trim();
-        const captionAuto = construirCaptionTaller(titulo);
+        const captionFinal = (draft.caption || bulkOpts.customCaption || '').trim() || construirCaptionTaller(titulo);
         const datos = {
           badge: 'TRABAJO EN TALLER',
           titulo: draft.customText || '',
@@ -1200,7 +1202,7 @@ export default function InstagramAdminTab() {
           await instagramAdminApi.enqueue({
             type: t,
             imagesBase64: [dataUrl],
-            caption: t === 'story' ? '' : captionAuto,
+            caption: t === 'story' ? '' : captionFinal,
             title: titulo,
             scheduledAt: draft.scheduledAt || null
           });
@@ -1672,6 +1674,19 @@ export default function InstagramAdminTab() {
             </div>
           )}
 
+          {(bulkTarget === 'post' || bulkTarget === 'both') && (
+            <div>
+              <label className={labelCls}>Descripción de la publicación de Feed (Caption)</label>
+              <textarea
+                rows={3}
+                value={bulkOpts.customCaption}
+                onChange={(e) => setBulkOpts({ ...bulkOpts, customCaption: e.target.value })}
+                placeholder="Escribí la descripción que va debajo de la publicación en el Feed (si queda vacío usa el texto automático de Montec)..."
+                className={inputCls}
+              />
+            </div>
+          )}
+
           <input
             ref={bulkInputRef}
             type="file"
@@ -1837,6 +1852,20 @@ export default function InstagramAdminTab() {
                         value={d.customText}
                         onChange={(e) => updateBulkDraft(d.id, 'customText', e.target.value)}
                         placeholder="Texto personalizado sobre esta foto..."
+                        className={`w-full rounded-lg border px-2.5 py-1.5 text-xs ${
+                          isLight
+                            ? 'border-zinc-300 bg-white text-zinc-900'
+                            : 'border-zinc-700 bg-zinc-900 text-white'
+                        }`}
+                      />
+                    )}
+
+                    {(bulkTarget === 'post' || bulkTarget === 'both') && (
+                      <textarea
+                        rows={2}
+                        value={d.caption || ''}
+                        onChange={(e) => updateBulkDraft(d.id, 'caption', e.target.value)}
+                        placeholder="Descripción del post de Feed (Caption)..."
                         className={`w-full rounded-lg border px-2.5 py-1.5 text-xs ${
                           isLight
                             ? 'border-zinc-300 bg-white text-zinc-900'
