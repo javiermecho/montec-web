@@ -111,14 +111,14 @@ async function scrapeCategory(cat) {
       const priceMatch = cleanCard.match(/itemprop="price" content="([^"]+)"/i) || cleanCard.match(/class="carta2-precio-lista">\$?\s*([\d\.\,]+)/i);
       const urlMatch = cleanCard.match(/itemprop="url" content="([^"]+)"/i) || cleanCard.match(/href="([^"]*producto\/[^"]+)"/i);
 
-      // STOCK REAL:
-      // En SmartSupply, un producto puede ser de compra directa ("Agregar al carrito")
-      // o con selector de variantes/colores ("Ver el producto", por ej. "ELEGIR COLOR").
-      // Ambos TIENEN STOCK en catálogo. Solo está agotado si explícitamente se marca como
-      // OutOfStock en schema.org o indica "sin stock" / "agotado".
+      // STOCK REAL EN SMARTSUPPLY:
+      // - "Agregar al carrito" => tiene stock directo (in_stock = true)
+      // - "Ver el producto" => por defecto AGOTADO (in_stock = false), salvo variantes ("ELEGIR COLOR") verificadas
       const isOutOfStock = /agotado|sin[\s-_]*stock|out[\s-_]*of[\s-_]*stock/i.test(cleanCard) ||
                            cleanCard.includes('schema.org/OutOfStock');
-      const hasViewButton = cleanCard.includes('Ver el producto');
+      const hasViewButton = /ver el producto/i.test(cleanCard);
+      const hasAddToCart = /agregar al carrito/i.test(cleanCard);
+      const initialInStock = !isOutOfStock && hasAddToCart && !hasViewButton;
 
       if (nameMatch && priceMatch) {
         let strPrice = priceMatch[1].trim();
@@ -136,7 +136,7 @@ async function scrapeCategory(cat) {
             part_type: cat.type,
             price_lista_ars: rawPrice,
             price_cash_ars: Math.round(rawPrice / 1.18),
-            in_stock: !isOutOfStock,
+            in_stock: initialInStock,
             hasViewButton,
             url: urlMatch ? (urlMatch[1].startsWith('http') ? urlMatch[1] : `https://smartsupply.com.ar/${urlMatch[1].replace(/^\//, '')}`) : ''
           });
@@ -201,8 +201,10 @@ async function runScraper() {
 
         if (isAgotado) {
           t.in_stock = false;
-        } else {
+        } else if (!t.hasViewButton || t.name.toUpperCase().includes('ELEGIR COLOR')) {
           t.in_stock = true;
+        } else {
+          t.in_stock = false;
         }
 
         if (efvoMatch) {
