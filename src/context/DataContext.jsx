@@ -2800,17 +2800,25 @@ export function DataProvider({ children }) {
       year = params.year !== undefined ? parseInt(params.year, 10) : (params.targetYear !== undefined ? parseInt(params.targetYear, 10) : null);
     }
 
+    const parseLocalDateBound = (val, isEnd = false) => {
+      if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) {
+        const [y, m, d] = val.trim().split('-').map(Number);
+        return isEnd
+          ? new Date(y, m - 1, d, 23, 59, 59, 999)
+          : new Date(y, m - 1, d, 0, 0, 0, 0);
+      }
+      const dt = new Date(val);
+      if (isEnd) dt.setHours(23, 59, 59, 999);
+      else dt.setHours(0, 0, 0, 0);
+      return dt;
+    };
+
     let startMs = 0;
     let endMs = Infinity;
 
     if (startDate && endDate) {
-      const s = new Date(startDate);
-      s.setHours(0, 0, 0, 0);
-      startMs = s.getTime();
-
-      const e = new Date(endDate);
-      e.setHours(23, 59, 59, 999);
-      endMs = e.getTime();
+      startMs = parseLocalDateBound(startDate, false).getTime();
+      endMs = parseLocalDateBound(endDate, true).getTime();
     } else {
       const now = new Date();
       const targetMonth = month || (now.getMonth() + 1);
@@ -2824,9 +2832,14 @@ export function DataProvider({ children }) {
       year = targetYear;
     }
 
-    // Helper para verificar si un timestamp cae en el período
+    // Helper para verificar si un timestamp o fecha YYYY-MM-DD cae en el período (en hora local)
     const isTimestampInPeriod = (timestamp) => {
       if (!timestamp) return false;
+      if (typeof timestamp === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(timestamp.trim())) {
+        const [y, m, d] = timestamp.trim().split('-').map(Number);
+        const t = new Date(y, m - 1, d, 12, 0, 0, 0).getTime();
+        return !isNaN(t) && t >= startMs && t <= endMs;
+      }
       const t = new Date(timestamp).getTime();
       return !isNaN(t) && t >= startMs && t <= endMs;
     };
