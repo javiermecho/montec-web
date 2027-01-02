@@ -27,10 +27,15 @@ import {
   Calendar,
   Wand2,
   X,
-  Eye
+  Eye,
+  Edit3,
+  RotateCcw,
+  Move
 } from 'lucide-react';
 import { useData } from '../../context/DataContext';
 import { instagramAdminApi } from '../../services/instagramAdminApi';
+import InstagramAiModal from './instagram/InstagramAiModal';
+import InstagramQueueEditModal from './instagram/InstagramQueueEditModal';
 
 const MARCA = {
   nombre: 'MONTEC',
@@ -470,6 +475,21 @@ function drawPill(ctx, text, x, y) {
  * visualStyle: 'clean' (foto limpia + logo discreto) | 'branded' (placa con título) | 'carousel'
  * format: 'story' | 'post'
  */
+function getDefaultCanvasLayout(isStory) {
+  return {
+    logoX: 48,
+    logoY: isStory ? 168 : 48,
+    textX: 64,
+    textY: isStory ? 1240 : 880,
+    footerY: isStory ? 1660 : 1220,
+    fontSize: isStory ? 60 : 52,
+    textColor: '#FFFFFF',
+    textBgOpacity: 0.45,
+    darkenBg: 0.2,
+    showSafeZones: true
+  };
+}
+
 function renderCanvasDesign(
   canvas,
   {
@@ -481,7 +501,9 @@ function renderCanvasDesign(
     slideIndex,
     slideTotal,
     logoImg,
-    overlayOpts
+    overlayOpts,
+    layout,
+    forExport = false
   }
 ) {
   const isStory = format === 'story' && visualStyle !== 'carousel';
@@ -490,8 +512,9 @@ function renderCanvasDesign(
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
+  const hitBoxes = {};
 
-  // MODO CON FOTO REAL O IA: respeta exactamente los 4 switches (logo, texto, dirección, whatsapp)
+  // MODO CON FOTO REAL O IA: respeta los 4 switches + posiciones arrastrables (Drag & Drop)
   if (visualStyle !== 'carousel' && photoImg) {
     const opts = overlayOpts || {
       showLogo: true,
@@ -499,86 +522,110 @@ function renderCanvasDesign(
       showAddress: true,
       showWhatsapp: true
     };
+    const lay = { ...getDefaultCanvasLayout(isStory), ...(layout || {}) };
     const hasFooter = opts.showAddress || opts.showWhatsapp;
     const hasText = opts.showText && (storyData?.titulo?.trim() || storyData?.cuerpo?.trim());
 
     drawCoverImage(ctx, photoImg, width, height);
 
-    if (opts.showLogo) {
-      const topFade = ctx.createLinearGradient(0, 0, 0, isStory ? 340 : 210);
-      topFade.addColorStop(0, 'rgba(0, 0, 0, 0.58)');
-      topFade.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = topFade;
-      ctx.fillRect(0, 0, width, isStory ? 340 : 210);
+    // Oscurecimiento general ajustable
+    if (lay.darkenBg > 0) {
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.75, Math.max(0, lay.darkenBg))})`;
+      ctx.fillRect(0, 0, width, height);
+    }
 
-      const topY = isStory ? 168 : 48;
-      const badgeX = 48;
-      ctx.fillStyle = 'rgba(17, 17, 17, 0.80)';
-      drawRoundedRect(ctx, badgeX, topY, 276, 74, 20);
+    // 1) LOGO ARRASTRABLE
+    if (opts.showLogo) {
+      const badgeW = 276;
+      const badgeH = 74;
+      const bx = Math.max(16, Math.min(width - badgeW - 16, lay.logoX));
+      const by = Math.max(16, Math.min(height - badgeH - 16, lay.logoY));
+
+      ctx.fillStyle = 'rgba(17, 17, 17, 0.82)';
+      drawRoundedRect(ctx, bx, by, badgeW, badgeH, 20);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 102, 0, 0.6)';
+      ctx.strokeStyle = 'rgba(255, 102, 0, 0.65)';
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      drawLogoTile(ctx, logoImg, badgeX + 10, topY + 10, 54);
+      drawLogoTile(ctx, logoImg, bx + 10, by + 10, 54);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '800 26px "Segoe UI", sans-serif';
-      ctx.fillText(MARCA.nombre, badgeX + 78, topY + 38);
+      ctx.fillText(MARCA.nombre, bx + 78, by + 38);
       ctx.fillStyle = '#FF8533';
       ctx.font = '600 18px "Segoe UI", sans-serif';
-      ctx.fillText(MARCA.handle, badgeX + 78, topY + 60);
+      ctx.fillText(MARCA.handle, bx + 78, by + 60);
+
+      hitBoxes.logo = { x: bx, y: by, w: badgeW, h: badgeH };
     }
 
-    if (hasText || hasFooter) {
-      const gradStart = hasText ? height * 0.46 : height - (isStory ? 360 : 220);
-      const botFade = ctx.createLinearGradient(0, gradStart, 0, height);
-      botFade.addColorStop(0, 'rgba(17, 17, 17, 0)');
-      botFade.addColorStop(0.55, hasText ? 'rgba(17, 17, 17, 0.68)' : 'rgba(17, 17, 17, 0.35)');
-      botFade.addColorStop(1, 'rgba(17, 17, 17, 0.94)');
-      ctx.fillStyle = botFade;
-      ctx.fillRect(0, gradStart, width, height - gradStart);
-    }
-
-    const bottomPad = isStory ? 185 : 56;
     const maxW = width - 128;
-    const footerBarH = hasFooter ? 74 : 0;
-    const footerY = height - bottomPad - footerBarH;
 
+    // 2) TEXTO PERSONALIZADO ARRASTRABLE
     if (hasText) {
       const tituloTxt = (storyData?.titulo || '').trim();
       const cuerpoTxt = (storyData?.cuerpo || '').trim();
-      ctx.font = `900 ${isStory ? 62 : 54}px "Segoe UI", sans-serif`;
-      const titleLines = tituloTxt ? wrapTextLines(ctx, tituloTxt, maxW) : [];
+      const titleSize = Math.max(30, Math.min(96, Number(lay.fontSize || 58)));
+      const bodySize = Math.max(22, Math.round(titleSize * 0.56));
+      const titleLineH = Math.round(titleSize * 1.16);
+      const bodyLineH = Math.round(bodySize * 1.32);
 
-      ctx.font = `500 ${isStory ? 33 : 29}px "Segoe UI", sans-serif`;
-      const bodyLines = cuerpoTxt ? wrapTextLines(ctx, cuerpoTxt, maxW) : [];
+      const boxMaxTextW = maxW - 48;
+      ctx.font = `900 ${titleSize}px "Segoe UI", sans-serif`;
+      const titleLines = tituloTxt ? wrapTextLines(ctx, tituloTxt, boxMaxTextW) : [];
 
-      const bodyLineH = isStory ? 44 : 40;
-      const titleLineH = isStory ? 70 : 62;
-      const anchorBottom = hasFooter ? footerY - 30 : height - bottomPad;
-      const bodyStartY = anchorBottom - bodyLines.length * bodyLineH;
-      const titleStartY = bodyStartY - (bodyLines.length > 0 ? 18 : 0) - titleLines.length * titleLineH;
+      ctx.font = `500 ${bodySize}px "Segoe UI", sans-serif`;
+      const bodyLines = cuerpoTxt ? wrapTextLines(ctx, cuerpoTxt, boxMaxTextW) : [];
 
+      const padX = 28;
+      const padY = 24;
+      const gap = titleLines.length > 0 && bodyLines.length > 0 ? 16 : 0;
+      const boxH = titleLines.length * titleLineH + bodyLines.length * bodyLineH + gap + padY * 2;
+      const boxW = maxW;
+      const tx = Math.max(16, Math.min(width - boxW - 16, lay.textX));
+      const ty = Math.max(16, Math.min(height - boxH - 16, lay.textY));
+
+      if (lay.textBgOpacity > 0.02) {
+        ctx.fillStyle = `rgba(12, 12, 14, ${Math.min(0.92, lay.textBgOpacity)})`;
+        drawRoundedRect(ctx, tx, ty, boxW, boxH, 22);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 102, 0, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      let curY = ty + padY;
       if (titleLines.length > 0) {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = `900 ${isStory ? 62 : 54}px "Segoe UI", sans-serif`;
-        titleLines.forEach((line, i) => {
-          ctx.fillText(line, 64, titleStartY + (i + 1) * titleLineH - 12);
+        ctx.fillStyle = lay.textColor || '#FFFFFF';
+        ctx.font = `900 ${titleSize}px "Segoe UI", sans-serif`;
+        ctx.shadowColor = 'rgba(0,0,0,0.65)';
+        ctx.shadowBlur = 10;
+        titleLines.forEach((line) => {
+          ctx.fillText(line, tx + padX, curY + titleSize * 0.9);
+          curY += titleLineH;
         });
+        ctx.shadowBlur = 0;
       }
 
       if (bodyLines.length > 0) {
-        ctx.fillStyle = '#E5E7EB';
-        ctx.font = `500 ${isStory ? 33 : 29}px "Segoe UI", sans-serif`;
-        bodyLines.forEach((line, i) => {
-          ctx.fillText(line, 64, bodyStartY + (i + 1) * bodyLineH - 8);
+        curY += gap;
+        ctx.fillStyle = lay.textColor === '#111111' ? '#27272A' : '#E5E7EB';
+        ctx.font = `500 ${bodySize}px "Segoe UI", sans-serif`;
+        bodyLines.forEach((line) => {
+          ctx.fillText(line, tx + padX, curY + bodySize * 0.95);
+          curY += bodyLineH;
         });
       }
+
+      hitBoxes.text = { x: tx, y: ty, w: boxW, h: boxH };
     }
 
+    // 3) BARRA INFERIOR (DIRECCIÓN / WHATSAPP) ARRASTRABLE VERTICALMENTE
     if (hasFooter) {
+      const footerBarH = 74;
+      const fy = Math.max(16, Math.min(height - footerBarH - 16, lay.footerY));
       ctx.fillStyle = 'rgba(17, 17, 17, 0.86)';
-      drawRoundedRect(ctx, 64, footerY, maxW, footerBarH, 18);
+      drawRoundedRect(ctx, 64, fy, maxW, footerBarH, 18);
       ctx.fill();
       ctx.strokeStyle = 'rgba(255, 102, 0, 0.55)';
       ctx.lineWidth = 2;
@@ -587,26 +634,49 @@ function renderCanvasDesign(
       if (opts.showAddress && opts.showWhatsapp) {
         ctx.fillStyle = '#FFFFFF';
         ctx.font = '600 24px "Segoe UI", sans-serif';
-        ctx.fillText(`📍 ${MARCA.direccion}`, 90, footerY + 46);
+        ctx.fillText(`📍 ${MARCA.direccion}`, 90, fy + 46);
 
         ctx.fillStyle = '#FF8533';
         ctx.font = '800 25px "Segoe UI", sans-serif';
         const waText = `WA ${MARCA.telefono}`;
         const waW = ctx.measureText(waText).width;
-        ctx.fillText(waText, 64 + maxW - waW - 26, footerY + 46);
+        ctx.fillText(waText, 64 + maxW - waW - 26, fy + 46);
       } else if (opts.showAddress) {
         ctx.fillStyle = '#FFFFFF';
         ctx.font = '700 25px "Segoe UI", sans-serif';
         const addrText = `📍 ${MARCA.direccion}`;
-        ctx.fillText(addrText, (width - ctx.measureText(addrText).width) / 2, footerY + 46);
+        ctx.fillText(addrText, (width - ctx.measureText(addrText).width) / 2, fy + 46);
       } else if (opts.showWhatsapp) {
         ctx.fillStyle = '#FF8533';
         ctx.font = '800 27px "Segoe UI", sans-serif';
         const waText = `WhatsApp ${MARCA.telefono}`;
-        ctx.fillText(waText, (width - ctx.measureText(waText).width) / 2, footerY + 46);
+        ctx.fillText(waText, (width - ctx.measureText(waText).width) / 2, fy + 46);
       }
+
+      hitBoxes.footer = { x: 64, y: fy, w: maxW, h: footerBarH };
     }
-    return;
+
+    // GUÍAS DE ZONA SEGURA DE INSTAGRAM (solo en vista previa, NUNCA al exportar)
+    if (!forExport && lay.showSafeZones && isStory) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 133, 51, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([12, 10]);
+      ctx.beginPath();
+      ctx.moveTo(0, 220);
+      ctx.lineTo(width, 220);
+      ctx.moveTo(0, 1660);
+      ctx.lineTo(width, 1660);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(255, 133, 51, 0.75)';
+      ctx.font = '700 18px "Segoe UI", sans-serif';
+      ctx.fillText('▲ Zona interfaz Instagram (perfil)', 24, 208);
+      ctx.fillText('▼ Zona interfaz Instagram (responder)', 24, 1692);
+      ctx.restore();
+    }
+
+    return hitBoxes;
   }
 
   // FONDO BASE MONTEC (para placas sin foto o carruseles)
@@ -922,6 +992,15 @@ export default function InstagramAdminTab() {
   const [previewModalItem, setPreviewModalItem] = useState(null);
   const [previewModalSlide, setPreviewModalSlide] = useState(0);
 
+  // Editor visual interactivo (Drag & Drop de texto, logo y barra) + edición de ítems en cola
+  const [canvasLayout, setCanvasLayout] = useState(() => getDefaultCanvasLayout(true));
+  const hitBoxesRef = useRef({});
+  const dragStateRef = useRef(null);
+  const editorSectionRef = useRef(null);
+  const [queueEditItem, setQueueEditItem] = useState(null);
+  const [editingQueueId, setEditingQueueId] = useState(null);
+  const [writingAiCaption, setWritingAiCaption] = useState(false);
+
   const cargarEstado = useCallback(async () => {
     setLoadingStatus(true);
     try {
@@ -951,11 +1030,22 @@ export default function InstagramAdminTab() {
     img.src = '/montec-logo-ig.jpeg';
   }, [cargarEstado]);
 
+  // Ajustar layout por defecto al cambiar entre Historia y Post
+  useEffect(() => {
+    setCanvasLayout((prev) => ({
+      ...getDefaultCanvasLayout(format === 'story'),
+      textColor: prev.textColor,
+      textBgOpacity: prev.textBgOpacity,
+      darkenBg: prev.darkenBg,
+      showSafeZones: prev.showSafeZones
+    }));
+  }, [format]);
+
   // Redibujar vista previa
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    renderCanvasDesign(canvas, {
+    const boxes = renderCanvasDesign(canvas, {
       format,
       visualStyle,
       storyData,
@@ -964,9 +1054,137 @@ export default function InstagramAdminTab() {
       slideIndex: activeSlideIdx,
       slideTotal: carouselSlides.length,
       logoImg,
-      overlayOpts: editorOverlay
+      overlayOpts: editorOverlay,
+      layout: canvasLayout,
+      forExport: false
     });
-  }, [format, visualStyle, storyData, photoImg, carouselSlides, activeSlideIdx, logoImg, editorOverlay]);
+    hitBoxesRef.current = boxes || {};
+  }, [format, visualStyle, storyData, photoImg, carouselSlides, activeSlideIdx, logoImg, editorOverlay, canvasLayout]);
+
+  const getCanvasPointerCoords = (e) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY
+    };
+  };
+
+  const handleCanvasPointerDown = (e) => {
+    if (!photoImg || visualStyle === 'carousel') return;
+    const pt = getCanvasPointerCoords(e);
+    if (!pt) return;
+    const boxes = hitBoxesRef.current || {};
+    const order = ['text', 'logo', 'footer'];
+    for (const key of order) {
+      const b = boxes[key];
+      if (b && pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        dragStateRef.current = {
+          key,
+          startX: pt.x,
+          startY: pt.y,
+          origLogoX: canvasLayout.logoX,
+          origLogoY: canvasLayout.logoY,
+          origTextX: canvasLayout.textX,
+          origTextY: canvasLayout.textY,
+          origFooterY: canvasLayout.footerY
+        };
+        return;
+      }
+    }
+  };
+
+  const handleCanvasPointerMove = (e) => {
+    const d = dragStateRef.current;
+    if (!d) return;
+    const pt = getCanvasPointerCoords(e);
+    if (!pt) return;
+    const dx = pt.x - d.startX;
+    const dy = pt.y - d.startY;
+
+    setCanvasLayout((prev) => {
+      if (d.key === 'logo') {
+        return { ...prev, logoX: Math.round(d.origLogoX + dx), logoY: Math.round(d.origLogoY + dy) };
+      }
+      if (d.key === 'text') {
+        return { ...prev, textX: Math.round(d.origTextX + dx), textY: Math.round(d.origTextY + dy) };
+      }
+      if (d.key === 'footer') {
+        return { ...prev, footerY: Math.round(d.origFooterY + dy) };
+      }
+      return prev;
+    });
+  };
+
+  const handleCanvasPointerUp = () => {
+    dragStateRef.current = null;
+  };
+
+  const handleReopenQueuedInEditor = (item) => {
+    if (!item?.previewUrl) return;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      setPhotoImg(img);
+      setPhotoName(`En cola: ${item.title}`);
+      setFormat(item.type === 'story' ? 'story' : 'post');
+      setVisualStyle('clean');
+      setEditorOverlay({ showText: false, showLogo: false, showAddress: false, showWhatsapp: false });
+      setStoryData((prev) => ({ ...prev, titulo: item.title || '', cuerpo: '' }));
+      if (item.caption) setCaption(item.caption);
+      if (item.scheduledAt) {
+        const dt = new Date(item.scheduledAt);
+        if (!isNaN(dt.getTime())) {
+          const pad = (n) => String(n).padStart(2, '0');
+          setEditorScheduledAt(
+            `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(
+              dt.getMinutes()
+            )}`
+          );
+        }
+      } else {
+        setEditorScheduledAt('');
+      }
+      setEditingQueueId(item.id);
+      setFeedback({
+        type: 'success',
+        message: `✏️ Editando "${item.title}" en el Editor Visual. Arrastrá textos/logo o modificala con IA y tocá "Guardar cambios en la Cola".`
+      });
+      editorSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    img.onerror = () => {
+      setFeedback({ type: 'error', message: 'No se pudo cargar la imagen de la cola en el editor.' });
+    };
+    img.src = item.previewUrl;
+  };
+
+  const handleWriteAiCaption = async (target = 'post') => {
+    setWritingAiCaption(true);
+    setFeedback(null);
+    try {
+      const notes =
+        target === 'carousel'
+          ? carouselSlides.map((s) => s.titulo).filter(Boolean).join(' · ')
+          : storyData.titulo || photoName || 'Trabajo en taller Montec';
+      const res = await instagramAdminApi.generateAiCaption({
+        title: storyData.titulo || photoName,
+        type: target,
+        notes
+      });
+      if (res.caption) {
+        if (target === 'carousel') setCarouselCaption(res.caption);
+        else setCaption(res.caption);
+      }
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    } finally {
+      setWritingAiCaption(false);
+    }
+  };
 
   const toggleDay = (field, dayId) => {
     setConfig((prev) => {
@@ -1249,10 +1467,20 @@ export default function InstagramAdminTab() {
   };
 
   const exportarImagenesBase64 = () => {
-    if (visualStyle !== 'carousel') {
-      return [canvasRef.current.toDataURL('image/jpeg', 0.92)];
-    }
     const offscreen = document.createElement('canvas');
+    if (visualStyle !== 'carousel') {
+      renderCanvasDesign(offscreen, {
+        format,
+        visualStyle,
+        storyData,
+        photoImg,
+        logoImg,
+        overlayOpts: editorOverlay,
+        layout: canvasLayout,
+        forExport: true
+      });
+      return [offscreen.toDataURL('image/jpeg', 0.92)];
+    }
     return carouselSlides.map((slide, idx) => {
       renderCanvasDesign(offscreen, {
         format: 'post',
@@ -1262,7 +1490,8 @@ export default function InstagramAdminTab() {
         carouselSlide: slide,
         slideIndex: idx,
         slideTotal: carouselSlides.length,
-        logoImg
+        logoImg,
+        forExport: true
       });
       return offscreen.toDataURL('image/jpeg', 0.92);
     });
@@ -1300,6 +1529,19 @@ export default function InstagramAdminTab() {
       if (publishNow) {
         const res = await instagramAdminApi.publish({ type, imagesBase64, caption: captionFinal, title });
         setFeedback({ type: 'success', message: `🚀 ¡Publicado en @montec.arg! (Media ID: ${res.mediaId})` });
+      } else if (editingQueueId) {
+        await instagramAdminApi.updateQueuedItem(editingQueueId, {
+          title,
+          caption: captionFinal,
+          scheduledAt: editorScheduledAt || null,
+          imagesBase64
+        });
+        setEditingQueueId(null);
+        setEditorScheduledAt('');
+        setFeedback({
+          type: 'success',
+          message: `✅ Cambios guardados en la Cola Automática para "${title}".`
+        });
       } else {
         await instagramAdminApi.enqueue({
           type,
@@ -2178,6 +2420,14 @@ export default function InstagramAdminTab() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setQueueEditItem(item)}
+                      className="p-1.5 rounded-lg border border-zinc-700 hover:bg-sky-500/20 hover:border-sky-500/40 text-zinc-400 hover:text-sky-400"
+                      title="Editar publicación antes de subir"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         setPreviewModalItem(item);
                         setPreviewModalSlide(0);
@@ -2209,8 +2459,22 @@ export default function InstagramAdminTab() {
       </div>
 
       {/* 4. EDITOR INDIVIDUAL + VISTA PREVIA EN VIVO */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div ref={editorSectionRef} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className={`lg:col-span-7 rounded-2xl border p-5 space-y-5 ${cardBg}`}>
+          {editingQueueId && (
+            <div className="rounded-xl border border-sky-500/40 bg-sky-500/15 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-sky-300">
+              <span>
+                ✏️ <strong>Editando publicación en Cola:</strong> ajustá texto, posición o IA y guardá los cambios.
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditingQueueId(null)}
+                className="px-2.5 py-1 rounded-lg border border-sky-500/40 hover:bg-sky-500/20 font-bold"
+              >
+                Cancelar
+              </button>
+            </div>
+          )}
           <div>
             <span className={labelCls}>Editor individual · Elegí estilo visual</span>
             <div className="grid grid-cols-3 gap-2.5">
@@ -2298,7 +2562,7 @@ export default function InstagramAdminTab() {
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-500 hover:from-purple-700 hover:to-pink-600 text-white font-bold text-xs shadow transition"
                   >
                     <Wand2 className="w-4 h-4" />
-                    Generar imagen con IA
+                    {photoImg ? 'IA: Modificar o Crear imagen' : 'Generar imagen con IA'}
                   </button>
                   {photoImg && (
                     <button
@@ -2424,7 +2688,20 @@ export default function InstagramAdminTab() {
 
               {format === 'post' && (
                 <div>
-                  <label className={labelCls}>Descripción del post (Caption)</label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                      Descripción del post (Caption)
+                    </label>
+                    <button
+                      type="button"
+                      disabled={writingAiCaption}
+                      onClick={() => handleWriteAiCaption('post')}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-400 hover:text-purple-300 disabled:opacity-50"
+                    >
+                      <Sparkles className={`w-3.5 h-3.5 ${writingAiCaption ? 'animate-spin' : ''}`} />
+                      {writingAiCaption ? 'Redactando...' : 'Redactar caption con IA'}
+                    </button>
+                  </div>
                   <textarea
                     rows={4}
                     value={caption}
@@ -2539,7 +2816,11 @@ export default function InstagramAdminTab() {
               className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 disabled:opacity-50 text-zinc-950 font-extrabold text-xs sm:text-sm shadow-lg transition"
             >
               <CalendarPlus className="w-4 h-4" />
-              {busyAction === 'enqueue' ? 'Agregando a la cola...' : 'Agregar a la Cola Automática'}
+              {busyAction === 'enqueue'
+                ? 'Guardando...'
+                : editingQueueId
+                ? 'Guardar cambios en la Cola'
+                : 'Agregar a la Cola Automática'}
             </button>
 
             <button
@@ -2565,23 +2846,114 @@ export default function InstagramAdminTab() {
 
         {/* VISTA PREVIA */}
         <div className={`lg:col-span-5 rounded-2xl border p-5 flex flex-col items-center gap-4 ${cardBg}`}>
-          <div className="w-full flex items-center justify-between">
+          <div className="w-full flex items-center justify-between gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-orange-400">
               Vista previa ({isPreviewStory ? '1080×1920' : '1080×1350'})
             </span>
-            {visualStyle === 'carousel' && (
-              <span className="text-xs text-zinc-400">
-                Placa {activeSlideIdx + 1} / {carouselSlides.length}
-              </span>
+            {photoImg && visualStyle !== 'carousel' ? (
+              <button
+                type="button"
+                onClick={() => setCanvasLayout(getDefaultCanvasLayout(isPreviewStory))}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-400 hover:text-orange-400"
+                title="Centrar y resetear posiciones"
+              >
+                <RotateCcw className="w-3 h-3" /> Resetear
+              </button>
+            ) : (
+              visualStyle === 'carousel' && (
+                <span className="text-xs text-zinc-400">
+                  Placa {activeSlideIdx + 1} / {carouselSlides.length}
+                </span>
+              )
             )}
           </div>
+
+          {photoImg && visualStyle !== 'carousel' && (
+            <div className="w-full text-[11px] text-center text-zinc-400 flex items-center justify-center gap-1.5">
+              <Move className="w-3.5 h-3.5 text-orange-400" />
+              <span>Arrastrá el texto, el logo o la barra directo sobre la imagen</span>
+            </div>
+          )}
 
           <div
             className="w-full flex justify-center rounded-2xl overflow-hidden border border-zinc-800 bg-black shadow-2xl"
             style={{ maxWidth: isPreviewStory ? '300px' : '380px' }}
           >
-            <canvas ref={canvasRef} className="w-full h-auto block" />
+            <canvas
+              ref={canvasRef}
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerLeave={handleCanvasPointerUp}
+              className={`w-full h-auto block select-none touch-none ${
+                photoImg && visualStyle !== 'carousel' ? 'cursor-grab active:cursor-grabbing' : ''
+              }`}
+            />
           </div>
+
+          {/* CONTROLES RÁPIDOS DE ESTILO VISUAL SOBRE FOTO */}
+          {photoImg && visualStyle !== 'carousel' && (
+            <div className="w-full space-y-2.5 pt-1 text-xs border-t border-zinc-800/60">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1">
+                  <span className="text-[10px] font-bold uppercase text-zinc-400">
+                    Tamaño texto ({canvasLayout.fontSize}px)
+                  </span>
+                  <input
+                    type="range"
+                    min={34}
+                    max={92}
+                    value={canvasLayout.fontSize}
+                    onChange={(e) => setCanvasLayout((p) => ({ ...p, fontSize: Number(e.target.value) }))}
+                    className="w-full accent-orange-500"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] font-bold uppercase text-zinc-400">
+                    Oscurecer foto ({Math.round(canvasLayout.darkenBg * 100)}%)
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={70}
+                    value={Math.round(canvasLayout.darkenBg * 100)}
+                    onChange={(e) => setCanvasLayout((p) => ({ ...p, darkenBg: Number(e.target.value) / 100 }))}
+                    className="w-full accent-orange-500"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-bold uppercase text-zinc-400">Color:</span>
+                  {['#FFFFFF', '#FF8533', '#FACC15', '#111111'].map((col) => (
+                    <button
+                      key={col}
+                      type="button"
+                      onClick={() => setCanvasLayout((p) => ({ ...p, textColor: col }))}
+                      className={`w-5 h-5 rounded-full border-2 ${
+                        canvasLayout.textColor === col ? 'border-orange-500 scale-110' : 'border-zinc-600'
+                      }`}
+                      style={{ backgroundColor: col }}
+                      aria-label={`Color ${col}`}
+                    />
+                  ))}
+                </div>
+
+                {isPreviewStory && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={canvasLayout.showSafeZones}
+                      onChange={(e) => setCanvasLayout((p) => ({ ...p, showSafeZones: e.target.checked }))}
+                      className="accent-orange-500"
+                    />
+                    <span>Guías IG</span>
+                  </label>
+                )}
+              </div>
+            </div>
+          )}
 
           {visualStyle === 'carousel' && (
             <div className="flex items-center gap-2">
@@ -2803,95 +3175,42 @@ export default function InstagramAdminTab() {
         </div>
       )}
 
-      {/* MODAL / CUADRO DE DIÁLOGO: GENERAR IMAGEN CON IA */}
-      {aiModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div
-            className={`w-full max-w-lg rounded-2xl border p-6 space-y-4 shadow-2xl ${
-              isLight ? 'bg-white border-zinc-200 text-zinc-900' : 'bg-zinc-900 border-zinc-700 text-zinc-100'
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-extrabold flex items-center gap-2">
-                <Wand2 className="w-5 h-5 text-purple-400" />
-                Generar imagen con IA para Montec
-              </h3>
-              <button
-                type="button"
-                onClick={() => !aiGenerating && setAiModalOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-zinc-800/40"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {/* MODAL DE EDICIÓN DE ÍTEM EN COLA */}
+      <InstagramQueueEditModal
+        item={queueEditItem}
+        onClose={() => setQueueEditItem(null)}
+        isLight={isLight}
+        onSaved={cargarEstado}
+        onReopenInCanvasEditor={handleReopenQueuedInEditor}
+      />
 
-            <p className="text-xs text-zinc-400">
-              Describí la foto o escena que querés crear. La IA la genera en formato{' '}
-              <strong>{format === 'story' ? 'Historia (1080×1920)' : 'Post (1080×1350)'}</strong> y la
-              carga directo en tu vista previa con el sello de Montec.
-            </p>
-
-            <div>
-              <label className={labelCls}>¿Qué querés que cree la IA?</label>
-              <textarea
-                rows={3}
-                value={aiPrompt}
-                onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder="Ej: Un celular iPhone siendo reparado en un taller técnico moderno con luces naranjas..."
-                className={inputCls}
-                disabled={aiGenerating}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-semibold text-zinc-400">Ideas rápidas (tocá para usar):</span>
-              <div className="flex flex-wrap gap-1.5">
-                {PROMPTS_RAPIDOS_IA.map((idea, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    disabled={aiGenerating}
-                    onClick={() => setAiPrompt(idea)}
-                    className={`text-left text-[11px] px-2.5 py-1.5 rounded-lg border transition ${
-                      isLight
-                        ? 'border-zinc-200 hover:border-purple-400 bg-zinc-50 text-zinc-700'
-                        : 'border-zinc-800 hover:border-purple-500/60 bg-zinc-950 text-zinc-300'
-                    }`}
-                  >
-                    ✨ {idea.slice(0, 48)}...
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {aiError && (
-              <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-400">
-                {aiError}
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={aiGenerating}
-                onClick={() => setAiModalOpen(false)}
-                className="px-4 py-2.5 rounded-xl border border-zinc-700 text-xs font-bold hover:bg-zinc-800/50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={aiGenerating}
-                onClick={handleGenerateAiImage}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-pink-500 hover:from-purple-700 hover:to-pink-600 disabled:opacity-50 text-white text-xs font-extrabold shadow-lg"
-              >
-                <Sparkles className={`w-4 h-4 ${aiGenerating ? 'animate-spin' : ''}`} />
-                {aiGenerating ? 'Generando imagen (10-20 seg)...' : 'Generar ahora'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* MODAL UNIFICADO DE IA: CREAR DESDE CERO O MODIFICAR FOTO REAL */}
+      <InstagramAiModal
+        open={aiModalOpen}
+        onClose={() => setAiModalOpen(false)}
+        isLight={isLight}
+        format={visualStyle === 'carousel' ? 'post' : format}
+        currentPhotoImg={photoImg}
+        onImageReady={({ img, provider, prompt: usedPrompt, mode: aiMode }) => {
+          setPhotoImg(img);
+          setPhotoName(`IA ${aiMode === 'edit' ? 'editada' : 'generada'} (${provider})`);
+          if (visualStyle === 'carousel') setVisualStyle('clean');
+          if (aiMode === 'create' && !storyData.titulo) {
+            setStoryData((prev) => ({
+              ...prev,
+              badge: 'MONTEC MAR DEL PLATA',
+              titulo: usedPrompt.slice(0, 56)
+            }));
+          }
+          setFeedback({
+            type: 'success',
+            message:
+              aiMode === 'edit'
+                ? '🎨 ¡Foto modificada con IA! Ya la tenés en la vista previa para mover textos/logo y guardar.'
+                : '✨ ¡Imagen generada con IA! Ya la tenés en la vista previa lista para encolar o publicar.'
+          });
+        }}
+      />
     </div>
   );
 }

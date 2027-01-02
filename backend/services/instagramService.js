@@ -270,13 +270,135 @@ async function saveQueueItem(item) {
   writeJsonFile(QUEUE_FILE, items.slice(-150));
 }
 
-export async function deleteQueueItem(id) {
-  if (dbQuery && dbIsConnected()) {
-    await dbQuery('DELETE FROM instagram_queue WHERE id = $1', [id]);
-    return;
+function extractHostedMediaIds(urls = []) {
+  const ids = [];
+  for (const u of urls || []) {
+    const m = String(u || '').match(/\/api\/instagram\/media\/([a-zA-Z0-9_-]+)/);
+    if (m && m[1]) ids.push(m[1]);
   }
-  const items = readJsonFile(QUEUE_FILE, []).filter((x) => x.id !== id);
-  writeJsonFile(QUEUE_FILE, items);
+  return ids;
+}
+
+async function deleteHostedMediaByIds(ids = []) {
+  if (!Array.isArray(ids) || ids.length === 0) return;
+  if (dbQuery && dbIsConnected()) {
+    try {
+      await dbQuery('DELETE FROM instagram_media WHERE id = ANY($1::text[])', [ids]);
+    } catch (err) {
+      console.warn('⚠️ [Instagram] No se pudieron limpiar binarios en instagram_media:', err.message);
+    }
+  } else {
+    const mediaDir = path.join(DATA_DIR, 'media');
+    for (const id of ids) {
+      for (const ext of ['jpg', 'png', 'jpeg', 'webp']) {
+        const fp = path.join(mediaDir, `${id}.${ext}`);
+        if (fs.existsSync(fp)) {
+          try { fs.unlinkSync(fp); } catch {}
+        }
+      }
+    }
+  }
+}
+
+async function cleanupOldOrphanMedia() {
+  if (!dbQuery || !dbIsConnected()) return;
+  try {
+    await dbQuery(`
+      DELETE FROM instagram_media
+      WHERE created_at < NOW() - INTERVAL '60 days'
+        AND id NOT IN (
+          SELECT substring(u FROM '/api/instagram/media/([a-zA-Z0-9_-]+)')
+          FROM instagram_queue q,
+               jsonb_array_elements_text(q.image_urls) AS u
+          WHERE q.status = 'pending'
+        )
+    `);
+  } catch (err) {
+    console.warn('⚠️ [Instagram] Limpieza periódica de media omitida:', err.message);
+  }
+}
+
+export async function deleteQueueItem(id) {
+  let oldUrls = [];
+  if (dbQuery && dbIsConnected()) {
+    const existing = await dbQuery('SELECT image_urls FROM instagram_queue WHERE id = $1', [id]);
+    if (existing.rows.length > 0) {
+      oldUrls = Array.isArray(existing.rows[0].image_urls) ? existing.rows[0].image_urls : [];
+    }
+    await dbQuery('DELETE FROM instagram_queue WHERE id = $1', [id]);
+  } else {
+    const items = readJsonFile(QUEUE_FILE, []);
+    const target = items.find((x) => x.id === id);
+    if (target) oldUrls = target.imageUrls || target.image_urls || [];
+    writeJsonFile(QUEUE_FILE, items.filter((x) => x.id !== id));
+  }
+  await deleteHostedMediaByIds(extractHostedMediaIds(oldUrls));
+}
+
+export async function updateQueueItem(
+  id,
+  { title, caption, scheduledAt, imagesBase64, publicBaseUrl = '' } = {}
+) {
+  const all = await listQueueItems();
+  const existing = all.find((x) => x.id === id);
+  if (!existing) {
+    throw new Error('No se encontró esa publicación en la cola.');
+  }
+
+  let nextImageUrls = existing.imageUrls;
+  let urlsToDelete = [];
+
+  if (Array.isArray(imagesBase64) && imagesBase64.length > 0) {
+    const uploaded = [];
+    for (const img of imagesBase64) {
+      const url = await hostImageForInstagram(img, publicBaseUrl);
+      uploaded.push(url);
+    }
+    urlsToDelete = existing.imageUrls || [];
+    nextImageUrls = uploaded;
+  }
+
+  const nextScheduledAt =
+    scheduledAt === undefined
+      ? existing.scheduledAt
+      : scheduledAt
+      ? parseScheduledAtArgentina(scheduledAt)
+      : null;
+
+  const updated = mapQueueRow({
+    ...existing,
+    title: title !== undefined ? String(title).trim() : existing.title,
+    caption: caption !== undefined ? (existing.type === 'story' ? '' : String(caption)) : existing.caption,
+    image_urls: nextImageUrls,
+    scheduled_at: nextScheduledAt,
+    status: existing.status === 'failed' ? 'pending' : existing.status,
+    error_message: existing.status === 'failed' ? '' : existing.errorMessage
+  });
+
+  if (dbQuery && dbIsConnected()) {
+    await dbQuery(
+      `UPDATE instagram_queue
+       SET title = $2, caption = $3, image_urls = $4::jsonb, scheduled_at = $5, status = $6, error_message = $7
+       WHERE id = $1`,
+      [
+        updated.id,
+        updated.title,
+        updated.caption,
+        JSON.stringify(updated.imageUrls),
+        updated.scheduledAt || null,
+        updated.status,
+        updated.errorMessage || ''
+      ]
+    );
+  } else {
+    await saveQueueItem(updated);
+  }
+
+  if (urlsToDelete.length > 0) {
+    await deleteHostedMediaByIds(extractHostedMediaIds(urlsToDelete));
+  }
+
+  return updated;
 }
 
 // =========================================================================
@@ -815,12 +937,198 @@ export async function generateAiImage({ prompt = '', format = 'post' }) {
   }
 }
 
+// =========================================================================
+// MODIFICADOR DE FOTOS REALES CON IA (Image-to-Image) + REDACTOR DE CAPTION
+// =========================================================================
+export async function editAiImage({ imageBase64 = '', prompt = '', format = 'post' }) {
+  const cleanPrompt = String(prompt || '').trim();
+  if (!cleanPrompt || cleanPrompt.length < 3) {
+    throw new Error('Indicá qué cambios querés hacerle a la foto.');
+  }
+  if (!imageBase64) {
+    throw new Error('Falta la imagen original para modificar.');
+  }
+
+  const match = String(imageBase64).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
+  const mimeType = match ? match[1] : 'image/jpeg';
+  const rawBase64 = String(imageBase64).replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+  const aspectHint = format === 'story' ? 'vertical 9:16 framing' : 'vertical 4:5 framing';
+  const instruction = `Edit this real photo according to the user's instruction while keeping the main device/product realistic and recognizable: ${cleanPrompt}. Keep commercial studio quality, ${aspectHint}, no watermarks, no random garbled text.`;
+
+  // 1) Gemini Nano Banana 2.1 (Interactions API — soporta edición directa de foto real)
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (geminiKey) {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: {
+        'x-goog-api-key': geminiKey,
+        'Content-Type': 'application/json',
+        'Api-Revision': '2026-05-20'
+      },
+      body: JSON.stringify({
+        model: 'gemini-nano-banana-2.1',
+        input: [
+          { type: 'image', data: rawBase64, mime_type: mimeType },
+          { type: 'text', text: instruction }
+        ]
+      }),
+      signal: AbortSignal.timeout(45000)
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const directImg = data?.output_image?.data;
+      const outputPart = Array.isArray(data?.outputs)
+        ? data.outputs.find((o) => o?.type === 'image' && o?.data)
+        : null;
+      const b64 = directImg || outputPart?.data;
+      const outMime = data?.output_image?.mime_type || outputPart?.mime_type || 'image/png';
+      if (b64) {
+        return {
+          imageBase64: `data:${outMime};base64,${b64}`,
+          provider: 'gemini-nano-banana-2.1'
+        };
+      }
+    } else {
+      const errTxt = await res.text().catch(() => '');
+      console.warn(`⚠️ [IG Edit IA] Gemini HTTP ${res.status}:`, errTxt.slice(0, 180));
+    }
+  }
+
+  // 2) OpenRouter multimodal image-edit si existe OPENROUTER_API_KEY
+  const openRouterKey = (process.env.OPENROUTER_API_KEY || process.env.NEMOTRON_API_KEY || '').trim();
+  if (openRouterKey && openRouterKey.startsWith('sk-or-')) {
+    try {
+      const orModel = (process.env.OPENROUTER_IMAGE_MODEL || 'google/gemini-2.5-flash-image-preview').trim();
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${openRouterKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://taller.montec.ar',
+          'X-Title': 'Montec Instagram Studio'
+        },
+        body: JSON.stringify({
+          model: orModel,
+          modalities: ['image', 'text'],
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: instruction },
+                { type: 'image_url', image_url: { url: `data:${mimeType};base64,${rawBase64}` } }
+              ]
+            }
+          ]
+        }),
+        signal: AbortSignal.timeout(45000)
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const msg = data?.choices?.[0]?.message;
+        const imgUrl = msg?.images?.[0]?.image_url?.url || msg?.images?.[0]?.url;
+        if (imgUrl && imgUrl.startsWith('data:image/')) {
+          return { imageBase64: imgUrl, provider: `openrouter:${orModel}` };
+        }
+      } else {
+        const errTxt = await res.text().catch(() => '');
+        console.warn(`⚠️ [IG Edit IA] OpenRouter HTTP ${res.status}:`, errTxt.slice(0, 180));
+      }
+    } catch (err) {
+      console.warn('⚠️ [IG Edit IA] Error OpenRouter:', err.message);
+    }
+  }
+
+  throw new Error(
+    'Para modificar fotos reales con IA necesitás cargar GEMINI_API_KEY en Railway (gratis en aistudio.google.com/apikey) o tener créditos de imagen en OpenRouter. Para generar imágenes nuevas desde cero podés usar la pestaña "Crear desde cero".'
+  );
+}
+
+export async function generateAiCaption({ title = '', type = 'post', notes = '' }) {
+  const tema = String(notes || title || 'trabajo en el taller de celulares y PC').trim();
+  const prompt = `Sos el community manager de MONTEC (@montec.arg), un servicio técnico especializado y venta de celulares, PC y accesorios en Mar del Plata (Montes Carballo 943, zona Constitución, WhatsApp 223 544-4991, web www.montec.ar).
+Escribí un caption de Instagram natural en español argentino (voseo: "tu celu", "traelo", "escribinos") para un ${
+    type === 'carousel' ? 'carrusel' : 'post de feed'
+  } sobre: "${tema}".
+Reglas estrictas:
+- Primera línea con gancho real que llame la atención antes del "...más".
+- Tono cercano, humano y profesional (cero frases clichés de IA, cero guiones largos —).
+- Máximo 4 a 6 líneas cortas + llamado a la acción al WhatsApp 223 544-4991 y Montes Carballo 943.
+- Al final exactamente 3 hashtags relevantes de Mar del Plata.
+Devolvé SOLO el texto del caption listo para pegar, sin comillas ni introducciones.`;
+
+  // 1) OpenRouter (ya activo en Railway)
+  const openRouterKey = (process.env.OPENROUTER_API_KEY || process.env.NEMOTRON_API_KEY || '').trim();
+  if (openRouterKey && openRouterKey.startsWith('sk-or-')) {
+    const models = [
+      'nvidia/nemotron-3.5-lightning:free',
+      'nvidia/nemotron-3.5-super-vl:free',
+      'openrouter/free'
+    ];
+    for (const model of models) {
+      try {
+        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${openRouterKey}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': 'https://taller.montec.ar',
+            'X-Title': 'Montec Instagram Studio'
+          },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.7,
+            max_tokens: 380
+          }),
+          signal: AbortSignal.timeout(20000)
+        });
+        if (!res.ok) continue;
+        const data = await res.json();
+        let text = data?.choices?.[0]?.message?.content?.trim() || '';
+        text = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+        if (text) return { caption: text, provider: model };
+      } catch {}
+    }
+  }
+
+  // 2) Gemini API si existe
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (geminiKey) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+          geminiKey
+        )}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+          signal: AbortSignal.timeout(15000)
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (text) return { caption: text, provider: 'gemini-2.5-flash' };
+      }
+    } catch {}
+  }
+
+  return {
+    caption: `${tema}.\n\nOtro equipo que sale funcionando de nuestro taller en zona Constitución, con prueba completa y garantía escrita.\n\nConsultanos tu presupuesto por WhatsApp al 223 544-4991 o pasá por Montes Carballo 943, Mar del Plata.\n\n#MarDelPlata #ServicioTecnicoMDP #ReparacionCelulares`,
+    provider: 'plantilla-local'
+  };
+}
+
 export async function initInstagramService({ query, isDbConnected } = {}) {
   dbQuery = query || null;
   dbIsConnected = isDbConnected || (() => false);
 
   try {
     await ensureTables();
+    await cleanupOldOrphanMedia();
     const cfg = await getAutopilotConfig();
     console.log(
       `📸 [Instagram] Servicio listo (${dbIsConnected() ? 'PostgreSQL' : 'JSON local'}) · Autopiloto: ${

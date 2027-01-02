@@ -50,6 +50,12 @@ export const instagramAdminApi = {
       method: 'DELETE'
     });
   },
+  updateQueuedItem(id, payload) {
+    return apiRequest(`/instagram/queue/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+  },
   publishQueuedNow(id) {
     return apiRequest(`/instagram/queue/${encodeURIComponent(id)}/publish-now`, {
       method: 'POST'
@@ -65,6 +71,18 @@ export const instagramAdminApi = {
     return apiRequest('/instagram/generate-image', {
       method: 'POST',
       body: JSON.stringify({ prompt, format })
+    });
+  },
+  editAiImage({ imageBase64, prompt, format }) {
+    return apiRequest('/instagram/edit-image', {
+      method: 'POST',
+      body: JSON.stringify({ imageBase64, prompt, format })
+    });
+  },
+  generateAiCaption({ title, type, notes }) {
+    return apiRequest('/instagram/generate-caption', {
+      method: 'POST',
+      body: JSON.stringify({ title, type, notes })
     });
   }
 };

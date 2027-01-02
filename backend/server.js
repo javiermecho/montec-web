@@ -56,10 +56,13 @@ import {
   initInstagramService,
   enqueueInstagramItem,
   deleteQueueItem,
+  updateQueueItem,
   publishQueuedItemNow,
   updateAutopilotConfig,
   getHostedMedia,
-  generateAiImage
+  generateAiImage,
+  editAiImage,
+  generateAiCaption
 } from './services/instagramService.js';
 import {
   initGoogleAdsWhatsappAlerts,
@@ -3864,6 +3867,22 @@ app.delete('/api/instagram/queue/:id', requireAuth, async (req, res) => {
   }
 });
 
+app.patch('/api/instagram/queue/:id', requireAuth, async (req, res) => {
+  try {
+    const { title, caption, scheduledAt, imagesBase64 } = req.body || {};
+    const item = await updateQueueItem(req.params.id, {
+      title,
+      caption,
+      scheduledAt,
+      imagesBase64,
+      publicBaseUrl: getRequestBaseUrl(req)
+    });
+    res.json({ success: true, item });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
 app.post('/api/instagram/queue/:id/publish-now', requireAuth, async (req, res) => {
   try {
     const result = await publishQueuedItemNow(req.params.id);
@@ -3889,6 +3908,27 @@ app.post('/api/instagram/generate-image', requireAuth, async (req, res) => {
     res.json({ success: true, ...result });
   } catch (error) {
     console.error('❌ Error generando imagen IA:', error.message);
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/instagram/edit-image', requireAuth, async (req, res) => {
+  try {
+    const { imageBase64, prompt, format } = req.body || {};
+    const result = await editAiImage({ imageBase64, prompt, format });
+    res.json({ success: true, ...result });
+  } catch (error) {
+    console.error('❌ Error modificando imagen IA:', error.message);
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/instagram/generate-caption', requireAuth, async (req, res) => {
+  try {
+    const { title, type, notes } = req.body || {};
+    const result = await generateAiCaption({ title, type, notes });
+    res.json({ success: true, ...result });
+  } catch (error) {
     res.status(400).json({ success: false, error: error.message });
   }
 });
